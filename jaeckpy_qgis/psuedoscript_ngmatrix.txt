@@ -1,0 +1,11 @@
+for polygon in layer
+	if Kategorie in ["Hangmure", "spontane Rutschungen", "Steinschlag"]:
+		if IK30 == 2:
+			diagonal = "oben"
+		if IK100 == 1
+			diagonal = oben
+		if IK300 == 2
+			diagonal = oben
+				
+			
+		

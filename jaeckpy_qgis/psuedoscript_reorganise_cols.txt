@@ -1,0 +1,19 @@
+layer Grundlage KpP_IK_Feldaufzeichungen in project 241023_GIS saved under \\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\G_GIS\03_Geometrie\Shape\Grundlage KpP_IK_Feldaufzeichungen.shp
+
+create new columns: IK30, IK100, IK300, IK1000
+
+for polygon in layer:
+	if entry in column IK not empty:
+		if entry contains string "IK30":
+			if entry contains string IK30 - or IK30-:
+				column IK30 is empty (or NaN or something)
+			if entry contains string IK30 schwach:
+				column IK30: 1
+			if entry contains string IK30 mittel:
+				column IK30: 2
+			if entry contains string IK30 stark
+				column IK30: 3
+
+do this for every of the new columns, i.e. check if string IK30/100/300/1000 is in entry, then check what comes after it (schwach, mittel, stark), then enter number in correct column. 
+
+

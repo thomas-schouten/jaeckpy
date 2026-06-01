@@ -1,0 +1,45 @@
+function diagonalfeld:
+	for polygon in layer
+		if Kategorie in ["Hangmure", "spontane Rutschungen", "Steinschlag"]:
+			if IK30 == 2 or IK100 == 1 or IK300 == 2:
+				diagonal = "oberes Diagonalfeld"
+
+for polygon in layer:
+	if process = Hangmure:
+		p_typ = 13
+		abbr = "Hm"
+	if process = Steinschlag or Steinschlagquelle:
+		p_typ = 
+		abbr = "St"
+	if process spontane Rutschungen
+		p_typ = 
+		abbr = "Rs"
+		if IK[recurrence_int] in [1,2,3]:
+			if IK[recurrence_int] == 1:
+				copy geometry of polygon into group Intensitätskarten, layer [abbr]_ik[recurrence_int]
+		
+			set attributes: 
+			diagonalfeld = call function diagonalfeld
+			pq_id = id
+			p_typ = p_typ
+			change_date = \today
+			int_[recurrence_int] 1 = "schwach", 2 = mittel, 3 = stark
+	if process = permanente Rutschungen
+		abbr = Rp
+		if IK in [1,2,3]:
+			add polygon to layer [abbr]_ik
+		copy geometry of polygon into group Intensitätskarten, layer [abbr]_ik[recurrence_int]
+		
+			set attributes: 
+			pq_id = id
+			change_date = \today
+			int 1 = "schwach", 2 = mittel, 3 = stark
+	if process = nnq:
+		copy geometry
+
+
+
+
+					
+				
+			
