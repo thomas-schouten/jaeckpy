@@ -16,9 +16,15 @@ Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'funct
 """
 
 # --- Config ---
-# Set source and target layers for Polygons
-SOURCE_LAYER_NAME = "Grundlage KpP_IK_Feldaufzeichungen"    # Layer mit Polygonen und Information
-TARGET_LAYER_NAME = "KdP_Polygon"   # Target Layer mit Polygonen
+# Set source and target layers for points and polylines
+POINT_SOURCE_LAYER_NAME = "Grundlage KpP Puenkte"
+POINT_TARGET_LAYER_NAME = "KdP_Point"
+POLYLINE_SOURCE_LAYER_NAME = "Grundlage KpP Linie"
+POLYLINE_TARGET_LAYER_NAME = "KdP_Line"
+
+# Set source and target layers for polygons
+POLYGON_SOURCE_LAYER_NAME = "Grundlage KpP_IK_Feldaufzeichungen_20260430JF"    # Layer mit Polygonen und Information
+POLYGON_TARGET_LAYER_NAME = "KdP_Polygon"   # Target Layer mit Polygonen
 KATEGORIE_COL     = "Kategorie"     # Spalte mit Kategorie der Polygonen
 COLOUR_COL        = "KdP colour"    # 
 MAP_SHEETS        = "Kartenblaetter"    # Layer mit Kartenblätter
@@ -32,20 +38,38 @@ rectangles = functions.get_rectangles("Kartenblaetter")
 # Path to SVG symbols
 svg_folder = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\G_GIS\03_Geometrie\J_Symbole"
 
-# --- Add Polygons from source layer ---
-functions.generate_kdp_polgyons(
-    SOURCE_LAYER_NAME,
-    TARGET_LAYER_NAME,
+# --- Build KdP ---
+# Add points from source layer
+functions.generate_kdp_points_polylines(
+    POINT_SOURCE_LAYER_NAME,
+    POINT_TARGET_LAYER_NAME,
+)
+
+# Add polylines from source layer
+functions.generate_kdp_points_polylines(
+    POLYLINE_SOURCE_LAYER_NAME,
+    POLYLINE_TARGET_LAYER_NAME,
+)
+
+# Add polygons from source layer
+functions.generate_kdp_polygons(
+    POLYGON_SOURCE_LAYER_NAME,
+    POLYGON_TARGET_LAYER_NAME,
     KATEGORIE_COL,
     COLOUR_COL,
 )
 
 # --- Set style ---
+# Set layers that should be visible
+visible_layers = {"KdP_Polygon", "KdP_Point", "KdP_Line", "geodienste.ch AV: Standard sw", "Hoehenlinien", "Syn_Perimeter"}
+functions.set_visible_layers(visible_layers)
+
+# Set correct style for KdP layers
 for layer_name in ["Point", "Line", "Polygon"]:
     functions.set_style(
         QgsProject.instance().mapLayersByName(f"KdP_{layer_name}")[0],
-        field_name="code"   # Spalte wo Name von den Symbolen definiert ist
-        category_name=COLOUR_COL # Spalte wo die Farbe von dem Polygon definiert ist
+        field_name="KdP colour" if layer_name == "Polygon" else "code",   # Spalte wo Name von den Symbolen definiert ist
+        svg_folder=r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\G_GIS\03_Geometrie\J_Symbole"
     )
 
 # --- Generate maps ---

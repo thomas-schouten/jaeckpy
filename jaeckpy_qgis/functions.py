@@ -12,9 +12,9 @@ from qgis.core import (
     QgsLayoutPoint,
     QgsLayoutSize,
     QgsApplication,
+    QgsGeometry,
     QgsLayoutItemMapGrid, 
     QgsPointXY,
-    QgsRulesBasedRenderer,
     QgsVectorLayer, 
     QgsVectorFileWriter,
     QgsCoordinateTransformContext, 
@@ -22,8 +22,20 @@ from qgis.core import (
     QgsFeature, 
     QgsFields, 
     QgsField, 
-    QgsProcessing
+    QgsProcessing,
+    QgsRuleBasedRenderer,
+    QgsSvgMarkerSymbolLayer,
+    QgsMarkerSymbol,
+    QgsLineSymbol,
+    QgsFillSymbol,
+    QgsSimpleLineSymbolLayer,
+    QgsMarkerLineSymbolLayer,
+    QgsSymbolLayer,
+    QgsProperty,
+    QgsUnitTypes,
 )
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtGui import QFont, QColor
 from qgis.utils import iface
 from qgis.PyQt.QtPrintSupport import QPrinter
@@ -72,6 +84,38 @@ def rectangle_orientation(layer_name, field_name, value):
         return QgsLayoutItemPage.Orientation.Portrait
     else:
         return QgsLayoutItemPage.Orientation.Landscape
+
+
+def build_clean_feature(source_feature, target_fields, extra_attrs=None):
+    """
+    Creates a clean QgsFeature with:
+    - geometry only from source
+    - attributes ONLY defined in target_fields
+    - optional extra attributes via dict
+    """
+
+    new_feat = QgsFeature(target_fields)
+    new_feat.setGeometry(source_feature.geometry())
+
+    extra_attrs = extra_attrs or {}
+
+    attrs = []
+    field_names = [f.name() for f in target_fields]
+
+    for field in target_fields:
+        name = field.name()
+
+        if name in extra_attrs:
+            attrs.append(extra_attrs[name])
+
+        elif name in source_feature.fields().names():
+            attrs.append(source_feature[name])
+
+        else:
+            attrs.append(None)
+
+    new_feat.setAttributes(attrs)
+    return new_feat
 
 
 def add_coordinate_ticks(
@@ -532,104 +576,280 @@ def make_map(
         print_map_from_layout(layout_name, printer_name)
 
 
-def generate_kdp_polgyons(
+def generate_kdp_points_polylines(
         SOURCE_LAYER_NAME,
         TARGET_LAYER_NAME,
-        KATEGORIE_COL,
-        COLOUR_COL,
+        TARGET_LAYER_GROUP=None,
+        DEBUG=False
     ):
     """
-    Diese Funktion generiert die Polygonen für die Karte der Phänomene  
+    Copies all features from the source layer, excludes any outside
+    Syn_Perimeter, and writes them to the target layer.
     """
-    # Get source layer
+
+    # --- Get source layer ---
     source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
     if not source_layers:
         raise Exception(f"Source layer '{SOURCE_LAYER_NAME}' not found.")
     source_layer = source_layers[0]
 
-    # --- Build a temporary layer to hold filtered features ---
-    crs_wkt = source_layer.crs().toWkt()
-    temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "temp_filtered", "memory")
-    temp_layer_data = temp_layer.dataProvider()
+    # --- Get target layer ---
+    if TARGET_LAYER_GROUP:
+        root = QgsProject.instance().layerTreeRoot()
+        group = root.findGroup(TARGET_LAYER_GROUP)
+        if not group:
+            raise Exception(f"Group '{TARGET_LAYER_GROUP}' not found.")
 
-    # Copy fields from source
-    temp_layer_data.addAttributes(source_layer.fields())
-    temp_layer.updateFields()
+        target_layer = None
+        for node in group.findLayers():
+            if node.layer().name() == TARGET_LAYER_NAME:
+                target_layer = node.layer()
+                break
+
+        if target_layer is None:
+            raise Exception(f"Layer '{TARGET_LAYER_NAME}' not found in group '{TARGET_LAYER_GROUP}'.")
+    else:
+        layers = QgsProject.instance().mapLayersByName(TARGET_LAYER_NAME)
+        if not layers:
+            raise Exception(f"Target layer '{TARGET_LAYER_NAME}' not found.")
+        target_layer = layers[0]
+
+    # --- Get Syn_Perimeter layer ---
+    perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
+    if not perimeter_layers:
+        raise Exception("Layer 'Syn_Perimeter' not found.")
+    perimeter_layer = perimeter_layers[0]
+
+    # --- Build perimeter geometry (union of all perimeter features) ---
+    perimeter_geom = QgsGeometry()
+    for feature in perimeter_layer.getFeatures():
+        if perimeter_geom.isEmpty():
+            perimeter_geom = feature.geometry()
+        else:
+            perimeter_geom = perimeter_geom.combine(feature.geometry())
 
     # --- Filter and copy features ---
-    features_to_add = []
-
+    final_features = []
     for feature in source_layer.getFeatures():
-        # Select spontaneous and permanent slides
-        if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:    # Nur permanente und spontane Rutschungen darstellen
+        if not feature.geometry().intersects(perimeter_geom):
             continue
 
-        # Filter by colour
-        if feature[COLOUR_COL] not in ["yellow", "brown"]:  # Nur Rutschungen mit einer explizit definitierte Farbe darstellen
+        clean = build_clean_feature(
+            feature,
+            target_layer.fields(),
+        )
+        final_features.append(clean)
+
+    if DEBUG:
+        print(f"Source features:            {source_layer.featureCount()}")
+        print(f"Features inside perimeter:  {len(final_features)}")
+
+    # --- Clear and repopulate target layer ---
+    target_layer.startEditing()
+    target_layer.deleteFeatures([f.id() for f in target_layer.getFeatures()])
+    target_layer.addFeatures(final_features)
+    target_layer.updateExtents()
+    target_layer.commitChanges()
+
+    print(f"Done — '{TARGET_LAYER_NAME}' updated with {len(final_features)} feature(s).")
+
+
+def generate_kdp_polygons(
+        SOURCE_LAYER_NAME,
+        TARGET_LAYER_NAME,
+        KATEGORIE_COL,
+        COLOUR_COL,
+        TARGET_LAYER_GROUP=None,
+        DEBUG=False
+    ):
+    """
+    Extracts features from the source layer where:
+      - KATEGORIE_COL is 'pRu' or 'sRu'
+      - COLOUR_COL is 'yellow' or 'brown'
+    Merges adjacent/overlapping polygons per colour group,
+    then writes the result to the target layer (only the COLOUR_COL field is kept).
+    """
+    print("hello")
+    # --- Get source layer ---
+    source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
+    if not source_layers:
+        raise Exception(f"Source layer '{SOURCE_LAYER_NAME}' not found.")
+    source_layer = source_layers[0]
+
+    # ── DEBUG ──────────────────────────────────────────────────────────────
+    if DEBUG is True:
+        field_names = [f.name() for f in source_layer.fields()]
+        print("Fields in source layer:", field_names)
+        print(f"KATEGORIE_COL {repr(KATEGORIE_COL)} present: {KATEGORIE_COL in field_names}")
+        print(f"COLOUR_COL    {repr(COLOUR_COL)}     present: {COLOUR_COL in field_names}")
+
+        # Sample the first 5 features to see what values come back
+        for i, feat in enumerate(source_layer.getFeatures()):
+            kat = feat[KATEGORIE_COL]
+            col = feat[COLOUR_COL]
+            print(f"  feature {i}: Kategorie={repr(kat)}  KdP colour={repr(col)}")
+            if i >= 4:
+                break
+
+        # Count how many would pass each filter
+        n_kat   = sum(1 for f in source_layer.getFeatures() if f[KATEGORIE_COL] in ["pRu", "sRu"])
+        n_col   = sum(1 for f in source_layer.getFeatures() if f[COLOUR_COL]    in ["yellow", "brown"])
+        n_both  = sum(1 for f in source_layer.getFeatures()
+                    if f[KATEGORIE_COL] in ["pRu", "sRu"] and f[COLOUR_COL] in ["yellow", "brown"])
+        print(f"Pass Kategorie filter: {n_kat}")
+        print(f"Pass colour filter:    {n_col}")
+        print(f"Pass both filters:     {n_both}")
+        raise Exception("DEBUG STOP")
+    
+    # ── END DEBUG ──────────────────────────────────────────────────────────
+
+    # --- Get target layer ---
+    if TARGET_LAYER_GROUP:
+        root = QgsProject.instance().layerTreeRoot()
+        group = root.findGroup(TARGET_LAYER_GROUP)
+        if not group:
+            raise Exception(f"Group '{TARGET_LAYER_GROUP}' not found.")
+
+        target_layer = None
+        for node in group.findLayers():
+            if node.layer().name() == TARGET_LAYER_NAME:
+                target_layer = node.layer()
+                break
+
+        if target_layer is None:
+            raise Exception(f"Layer '{TARGET_LAYER_NAME}' not found in group '{TARGET_LAYER_GROUP}'.")
+    else:
+        layers = QgsProject.instance().mapLayersByName(TARGET_LAYER_NAME)
+        if not layers:
+            raise Exception(f"Target layer '{TARGET_LAYER_NAME}' not found.")
+        target_layer = layers[0]
+
+   # --- Build temporary layer from filtered source features ---
+    crs_wkt = source_layer.crs().toWkt()
+    temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "temp_filtered", "memory")
+    temp_provider = temp_layer.dataProvider()
+    temp_provider.addAttributes(source_layer.fields())
+    temp_layer.updateFields()
+    temp_fields = temp_layer.fields()
+
+    features_to_add = []
+    for feature in source_layer.getFeatures():
+        if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:
+            continue
+        if feature[COLOUR_COL] not in ["yellow", "brown"]:
             continue
 
-        # BUG FIX 2: QgsFeature() takes a QgsFields object, not a filter expression
-        # Build new feature from attributes and geometry
-        new_feature = QgsFeature(source_layer.fields())
-        new_feature.setAttributes(feature.attributes())
-        new_feature.setGeometry(feature.geometry())
-        
-        # Append features to list
+        new_feature = build_clean_feature(
+            feature,
+            temp_fields,
+            extra_attrs={COLOUR_COL: feature[COLOUR_COL]}
+        )
         features_to_add.append(new_feature)
 
-    # Add new features to temporary layer
-    temp_layer_data.addFeatures(features_to_add)
+    if not features_to_add:
+        print("No matching features found.")
+        return
+
+    temp_provider.addFeatures(features_to_add)
     temp_layer.updateExtents()
+    print(f"Features added to temp_layer: {temp_layer.featureCount()}")
 
-    # --- Merge adjacent/overlapping polygons of the same colour ---
-    # We dissolve separately per colour value so same-type polygons are merged together
+    # --- Dissolve per colour, then split multiparts back into single polygons ---
     merged_layers = []
-
     for colour in ["yellow", "brown"]:
-        # Select only features of this colour
-        expr = f'"{COLOUR_COL}" = \'{colour}\''
-        temp_layer.selectByExpression(expr)
-
-        if temp_layer.selectedFeatureCount() == 0:
-            continue
-
-        # Dissolve (merge) selected features
-        result = processing.run("native:dissolve", {    # Nachbarnpolygonen mit gleiche Farbe zusammenfügen
-            "INPUT":  QgsProcessing.TEMPORARY_OUTPUT,   # uses selection below
-            "INPUT":  temp_layer,
-            "FIELD":  [COLOUR_COL],                     # dissolve by colour group
+        extract_result = processing.run("native:extractbyexpression", {
+            "INPUT": temp_layer,
+            "EXPRESSION": f'"{COLOUR_COL}" = \'{colour}\'',
             "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
         })
-        merged_layers.append(result["OUTPUT"])
+        extracted = extract_result["OUTPUT"]
 
-    temp_layer.removeSelection()
+        if extracted.featureCount() == 0:
+            continue
 
-    # --- Merge both colour results into one layer and add to project ---
-    if merged_layers:
-        if len(merged_layers) == 1:
-            final_layer = merged_layers[0]
-        else:
-            merge_result = processing.run("native:mergevectorlayers", {
-                "LAYERS": merged_layers,
-                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
-            })
-            final_layer = merge_result["OUTPUT"]
+        # Merge adjacent/overlapping polygons of the same colour
+        dissolve_result = processing.run("native:dissolve", {
+            "INPUT": extracted,
+            "FIELD": [COLOUR_COL],
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
 
-        final_layer.setName(TARGET_LAYER_NAME)
-        QgsProject.instance().addMapLayer(final_layer)
-        print(f"Done — layer '{TARGET_LAYER_NAME}' added with merged polygons.")
+        # Split multipart polygons back into individual features,
+        # so spatially separate clusters remain as separate polygons
+        singlepart_result = processing.run("native:multiparttosingleparts", {
+            "INPUT": dissolve_result["OUTPUT"],
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+        merged_layers.append(singlepart_result["OUTPUT"])
+
+    if not merged_layers:
+        print("No matching features found after dissolve.")
+        return
+
+    # --- Merge both colour results into one layer ---
+    if len(merged_layers) == 1:
+        dissolved_layer = merged_layers[0]
     else:
-        print("No matching features found.")
+        merge_result = processing.run("native:mergevectorlayers", {
+            "LAYERS": merged_layers,
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+        dissolved_layer = merge_result["OUTPUT"]
+
+    # --- Clip dissolved polygons to Syn_Perimeter ---
+    perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
+    if not perimeter_layers:
+        raise Exception("Layer 'Syn_Perimeter' not found.")
+    
+    clip_result = processing.run("native:clip", {
+        "INPUT": dissolved_layer,
+        "OVERLAY": perimeter_layers[0],
+        "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+    })
+    dissolved_layer = clip_result["OUTPUT"]
+
+    # --- Map features to target layer fields ---
+    final_features = []
+    for feature in dissolved_layer.getFeatures():
+        clean = build_clean_feature(
+            feature,
+            target_layer.fields(),
+            extra_attrs={COLOUR_COL: feature[COLOUR_COL]}
+        )
+        final_features.append(clean)
+
+    # --- Clear and repopulate target layer ---
+    target_layer.startEditing()
+    target_layer.deleteFeatures([f.id() for f in target_layer.getFeatures()])
+    target_layer.addFeatures(final_features)
+    target_layer.updateExtents()
+    target_layer.commitChanges()
+
+    print(f"Done — '{TARGET_LAYER_NAME}' updated with {len(final_features)} polygon(s).")
+
+
+def set_visible_layers(visible_layers):
+    project = QgsProject.instance()
+    root = project.layerTreeRoot()
+
+    for lyr in project.mapLayers().values():
+        node = root.findLayer(lyr.id())
+        if not node:
+            continue
+
+        node.setItemVisibilityChecked(lyr.name() in visible_layers)
 
 
 def set_style(
         layer,
-        field_name,
-        svg_folder,
+        field_name = None,
+        svg_folder = None,
         marker_size = 4.5,
         line_width = .25,
         marker_offset = None,
         marker_int = None,
+        opacity = 0.5,
+        DEBUG=False
     ):
     """
     Function zum Hochladen von Symbolen von .svg-Datei.
@@ -643,6 +863,18 @@ def set_style(
     
     if marker_int == None:
         marker_int = marker_size * 2
+    
+    # ── DEBUG ──────────────────────────────────────────────────────────────
+    if DEBUG is True:
+        print("SVG folder:", svg_folder)
+        print("Files found:", os.listdir(svg_folder))
+        print("Layer field name:", field_name)
+        print("Feature count:", layer.featureCount())
+
+        # Check what values are actually in the field
+        for f in layer.getFeatures():
+            print(repr(f[field_name]))
+    # ── END DEBUG ──────────────────────────────────────────────────────────
 
     for filename in os.listdir(svg_folder):
         if not filename.lower().endswith(".svg"):
@@ -688,42 +920,27 @@ def set_style(
             symbol = QgsLineSymbol()
             symbol.changeSymbolLayer(0, line_layer)
             symbol.appendSymbolLayer(marker_line)
-
         
         if layer.geometryType() == 2:  # Polygon
-            category = QgsSimpleFillSymbolLayer()
+            for colour_value, hex_colour in [("yellow", "#f3e600"), ("brown", "#f39323")]:
+                symbol = QgsFillSymbol()
+                symbol_layer = symbol.symbolLayer(0)
+                symbol_layer.setFillColor(QColor(hex_colour))
+                symbol_layer.setStrokeColor(QColor("black"))
+                symbol_layer.setStrokeWidth(0.1)
+                symbol_layer.setStrokeStyle(Qt.SolidLine)
+                symbol.setOpacity(opacity)
 
-            # Default styling
-            category.setStrokeColor(QColor("black"))
-            category.setStrokeWidth(0.1)  # hairline outline
-            category.setStrokeStyle(Qt.SolidLine)
+                rule = QgsRuleBasedRenderer.Rule(symbol)
+                rule.setLabel(colour_value)
+                rule.setFilterExpression(f'"{field_name}" = \'{colour_value}\'')
+                rules.appendChild(rule)
 
-            # Expression-based coloring
-            expr = QgsProperty.fromExpression(
-                """
-                CASE
-                    WHEN "Kategorie" = 'yellow' THEN '#FFD700'
-                    WHEN "Kategorie" = 'brown' THEN '#8B4513'
-                    ELSE 'transparent'
-                END
-                """
-            )
-
-            category.setDataDefinedProperty(
-                QgsSymbolLayer.PropertyFillColor,
-                expr
-            )
-
-            # Fully transparent fallback handling
-            category.setDataDefinedProperty(
-                QgsSymbolLayer.PropertyFillOpacity,
-                QgsProperty.fromExpression(
-                    "CASE WHEN \"Kategorie\" IN ('yellow','brown') THEN 100 ELSE 0 END"
-                )
-            )
-
-            symbol = QgsFillSymbol()
-            symbol.changeSymbolLayer(0, category)
+            renderer = QgsRuleBasedRenderer(rules)
+            layer.setRenderer(renderer)
+            layer.triggerRepaint()
+            iface.layerTreeView().refreshLayerSymbology(layer.id())
+            return  # done, no need to fall through to the SVG rule logic below
 
         rule = QgsRuleBasedRenderer.Rule(symbol)
         rule.setLabel(name)
