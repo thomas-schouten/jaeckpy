@@ -1,7 +1,7 @@
 # Load packages
 import sys
 import importlib
-sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\PyQGIS")
+sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy\jaeckpy_qgis")
 
 import functions
 importlib.reload(functions)   # ← IMPORTANT
@@ -15,7 +15,7 @@ output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision G
 
 # Make maps
 for rectangle in rectangles:
-    if rectangle not in ["Seegräben/Uster Ost"]:
+    if rectangle not in ["Bäretswil Nord"]:
         continue
         
     map = functions.make_map(

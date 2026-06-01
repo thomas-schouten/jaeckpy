@@ -46,7 +46,7 @@ for filename in os.listdir(svg_folder):
         symbol.changeSymbolLayer(0, line_layer)
         symbol.appendSymbolLayer(marker_line)
 
-    else:  # Point or Polygon
+    else:  # Point
         svg_layer = QgsSvgMarkerSymbolLayer(svg_path)
         svg_layer.setSize(marker_size)
         svg_layer.setSizeUnit(QgsUnitTypes.RenderMillimeters)

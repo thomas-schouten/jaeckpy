@@ -13,11 +13,27 @@ from qgis.core import (
     QgsLayoutSize,
     QgsApplication,
     QgsLayoutItemMapGrid, 
-    QgsPointXY
+    QgsPointXY,
+    QgsRulesBasedRenderer,
+    QgsVectorLayer, 
+    QgsVectorFileWriter,
+    QgsCoordinateTransformContext, 
+    QgsWkbTypes,
+    QgsFeature, 
+    QgsFields, 
+    QgsField, 
+    QgsProcessing
 )
 from qgis.PyQt.QtGui import QFont, QColor
 from qgis.utils import iface
 from qgis.PyQt.QtPrintSupport import QPrinter
+
+# Import libraries
+from qgis.core import (
+    QgsProject, 
+)
+from qgis.PyQt.QtCore import QVariant
+import processing
 
 # ============================================================
 # GET RECTANGLE GEOMETRY FROM LAYER
@@ -419,6 +435,7 @@ def get_rectangles(layer_name):
 
     return rectangle_names
 
+
 def make_map(
     rectangle_name,
     orientation="adjust",
@@ -513,3 +530,207 @@ def make_map(
     if print_map == True:
         # Print layout
         print_map_from_layout(layout_name, printer_name)
+
+
+def generate_kdp_polgyons(
+        SOURCE_LAYER_NAME,
+        TARGET_LAYER_NAME,
+        KATEGORIE_COL,
+        COLOUR_COL,
+    ):
+    """
+    Diese Funktion generiert die Polygonen für die Karte der Phänomene  
+    """
+    # Get source layer
+    source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
+    if not source_layers:
+        raise Exception(f"Source layer '{SOURCE_LAYER_NAME}' not found.")
+    source_layer = source_layers[0]
+
+    # --- Build a temporary layer to hold filtered features ---
+    crs_wkt = source_layer.crs().toWkt()
+    temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "temp_filtered", "memory")
+    temp_layer_data = temp_layer.dataProvider()
+
+    # Copy fields from source
+    temp_layer_data.addAttributes(source_layer.fields())
+    temp_layer.updateFields()
+
+    # --- Filter and copy features ---
+    features_to_add = []
+
+    for feature in source_layer.getFeatures():
+        # Select spontaneous and permanent slides
+        if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:    # Nur permanente und spontane Rutschungen darstellen
+            continue
+
+        # Filter by colour
+        if feature[COLOUR_COL] not in ["yellow", "brown"]:  # Nur Rutschungen mit einer explizit definitierte Farbe darstellen
+            continue
+
+        # BUG FIX 2: QgsFeature() takes a QgsFields object, not a filter expression
+        # Build new feature from attributes and geometry
+        new_feature = QgsFeature(source_layer.fields())
+        new_feature.setAttributes(feature.attributes())
+        new_feature.setGeometry(feature.geometry())
+        
+        # Append features to list
+        features_to_add.append(new_feature)
+
+    # Add new features to temporary layer
+    temp_layer_data.addFeatures(features_to_add)
+    temp_layer.updateExtents()
+
+    # --- Merge adjacent/overlapping polygons of the same colour ---
+    # We dissolve separately per colour value so same-type polygons are merged together
+    merged_layers = []
+
+    for colour in ["yellow", "brown"]:
+        # Select only features of this colour
+        expr = f'"{COLOUR_COL}" = \'{colour}\''
+        temp_layer.selectByExpression(expr)
+
+        if temp_layer.selectedFeatureCount() == 0:
+            continue
+
+        # Dissolve (merge) selected features
+        result = processing.run("native:dissolve", {    # Nachbarnpolygonen mit gleiche Farbe zusammenfügen
+            "INPUT":  QgsProcessing.TEMPORARY_OUTPUT,   # uses selection below
+            "INPUT":  temp_layer,
+            "FIELD":  [COLOUR_COL],                     # dissolve by colour group
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+        merged_layers.append(result["OUTPUT"])
+
+    temp_layer.removeSelection()
+
+    # --- Merge both colour results into one layer and add to project ---
+    if merged_layers:
+        if len(merged_layers) == 1:
+            final_layer = merged_layers[0]
+        else:
+            merge_result = processing.run("native:mergevectorlayers", {
+                "LAYERS": merged_layers,
+                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            })
+            final_layer = merge_result["OUTPUT"]
+
+        final_layer.setName(TARGET_LAYER_NAME)
+        QgsProject.instance().addMapLayer(final_layer)
+        print(f"Done — layer '{TARGET_LAYER_NAME}' added with merged polygons.")
+    else:
+        print("No matching features found.")
+
+
+def set_style(
+        layer,
+        field_name,
+        svg_folder,
+        marker_size = 4.5,
+        line_width = .25,
+        marker_offset = None,
+        marker_int = None,
+    ):
+    """
+    Function zum Hochladen von Symbolen von .svg-Datei.
+    """
+    # Reset rules
+    rules = QgsRuleBasedRenderer.Rule(None)
+
+    # Config
+    if marker_offset == None:
+        marker_offset = marker_size / 8
+    
+    if marker_int == None:
+        marker_int = marker_size * 2
+
+    for filename in os.listdir(svg_folder):
+        if not filename.lower().endswith(".svg"):
+            continue
+
+        name = os.path.splitext(filename)[0]
+        svg_path = os.path.join(svg_folder, filename)
+
+        if layer.geometryType() == 0:  # Point
+            svg_layer = QgsSvgMarkerSymbolLayer(svg_path)
+            svg_layer.setSize(marker_size)
+            svg_layer.setSizeUnit(QgsUnitTypes.RenderMillimeters)
+            svg_layer.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyAngle,
+                QgsProperty.fromField("rotation")
+            )
+            symbol = QgsMarkerSymbol()
+            symbol.changeSymbolLayer(0, svg_layer)
+
+        if layer.geometryType() == 1:  # Line
+            line_layer = QgsSimpleLineSymbolLayer()
+            line_layer.setColor(QColor("black"))
+            line_layer.setWidth(line_width)
+
+            svg_marker = QgsSvgMarkerSymbolLayer(svg_path)
+            svg_marker.setSize(marker_size)
+            svg_marker.setSizeUnit(QgsUnitTypes.RenderMillimeters)
+            
+            if name in ("Bl-ak", "Bl-wak"):
+                svg_marker.setAngle(180)
+
+            marker_symbol = QgsMarkerSymbol()
+            marker_symbol.changeSymbolLayer(0, svg_marker)
+
+            marker_line = QgsMarkerLineSymbolLayer()
+            marker_line.setSubSymbol(marker_symbol)
+            marker_line.setPlacement(QgsMarkerLineSymbolLayer.Interval)
+            marker_line.setInterval(marker_int)
+            marker_line.setIntervalUnit(QgsUnitTypes.RenderMillimeters)
+            marker_line.setOffset(marker_offset)
+            marker_line.setOffsetUnit(QgsUnitTypes.RenderMillimeters)
+
+            symbol = QgsLineSymbol()
+            symbol.changeSymbolLayer(0, line_layer)
+            symbol.appendSymbolLayer(marker_line)
+
+        
+        if layer.geometryType() == 2:  # Polygon
+            category = QgsSimpleFillSymbolLayer()
+
+            # Default styling
+            category.setStrokeColor(QColor("black"))
+            category.setStrokeWidth(0.1)  # hairline outline
+            category.setStrokeStyle(Qt.SolidLine)
+
+            # Expression-based coloring
+            expr = QgsProperty.fromExpression(
+                """
+                CASE
+                    WHEN "Kategorie" = 'yellow' THEN '#FFD700'
+                    WHEN "Kategorie" = 'brown' THEN '#8B4513'
+                    ELSE 'transparent'
+                END
+                """
+            )
+
+            category.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyFillColor,
+                expr
+            )
+
+            # Fully transparent fallback handling
+            category.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyFillOpacity,
+                QgsProperty.fromExpression(
+                    "CASE WHEN \"Kategorie\" IN ('yellow','brown') THEN 100 ELSE 0 END"
+                )
+            )
+
+            symbol = QgsFillSymbol()
+            symbol.changeSymbolLayer(0, category)
+
+        rule = QgsRuleBasedRenderer.Rule(symbol)
+        rule.setLabel(name)
+        rule.setFilterExpression(f'"{field_name}" = \'{name}\'')
+        rules.appendChild(rule)
+
+    renderer = QgsRuleBasedRenderer(rules)
+    layer.setRenderer(renderer)
+    layer.triggerRepaint()
+    iface.layerTreeView().refreshLayerSymbology(layer.id())

@@ -7,11 +7,11 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QVariant
 import processing
 
-# -- Config ------------------------------------------------
-SOURCE_LAYER_NAME = "Grundlage KpP_IK_Feldaufzeichungen"
-TARGET_LAYER_NAME = "KdP_Polygon"
-KATEGORIE_COL     = "Kategorie"
-COLOUR_COL        = "KdP colour"
+# --- Configuration ---
+SOURCE_LAYER_NAME = "Grundlage KpP_IK_Feldaufzeichungen"    # Layer mit Polygonen und Information
+TARGET_LAYER_NAME = "KdP_Polygon"   # Target Layer mit Polygonen
+KATEGORIE_COL     = "Kategorie"     # Spalte mit Kategorie der Polygonen
+COLOUR_COL        = "KdP colour"    # 
 
 # Get source layer
 source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
@@ -33,19 +33,23 @@ features_to_add = []
 
 for feature in source_layer.getFeatures():
     # Select spontaneous and permanent slides
-    if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:
+    if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:    # Nur permanente und spontane Rutschungen darstellen
         continue
 
     # Filter by colour
-    if feature[COLOUR_COL] not in ["yellow", "brown"]:  # BUG FIX 1: missing colon
+    if feature[COLOUR_COL] not in ["yellow", "brown"]:  # Nur Rutschungen mit einer explizit definitierte Farbe darstellen
         continue
 
     # BUG FIX 2: QgsFeature() takes a QgsFields object, not a filter expression
+    # Build new feature from attributes and geometry
     new_feature = QgsFeature(source_layer.fields())
     new_feature.setAttributes(feature.attributes())
     new_feature.setGeometry(feature.geometry())
+    
+    # Append features to list
     features_to_add.append(new_feature)
 
+# Add new features to temporary layer
 temp_layer_data.addFeatures(features_to_add)
 temp_layer.updateExtents()
 
@@ -62,10 +66,10 @@ for colour in ["yellow", "brown"]:
         continue
 
     # Dissolve (merge) selected features
-    result = processing.run("native:dissolve", {
-        "INPUT":  QgsProcessing.TEMPORARY_OUTPUT,  # uses selection below
+    result = processing.run("native:dissolve", {    # Nachbarnpolygonen mit gleiche Farbe zusammenfügen
+        "INPUT":  QgsProcessing.TEMPORARY_OUTPUT,   # uses selection below
         "INPUT":  temp_layer,
-        "FIELD":  [COLOUR_COL],                    # dissolve by colour group
+        "FIELD":  [COLOUR_COL],                     # dissolve by colour group
         "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
     })
     merged_layers.append(result["OUTPUT"])
