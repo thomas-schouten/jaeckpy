@@ -1,0 +1,43 @@
+import processing
+
+# Define path to raster
+
+# 1. Threshold (Raster Calculator)
+processing.run("qgis:rastercalculator", {
+    'EXPRESSION': '"your_raster@1" > 0.5',
+    'LAYERS': ['/path/to/your_raster.tif'],
+    'OUTPUT': '/tmp/binary.tif'
+})
+
+# 2. Polygonize
+processing.run("gdal:polygonize", {
+    'INPUT': '/tmp/binary.tif',
+    'BAND': 1,
+    'FIELD': 'value',
+    'EIGHT_CONNECTEDNESS': False,
+    'OUTPUT': '/tmp/polygons.gpkg'
+})
+
+# 3. Filter out 0-value polygons (keep only the thresholded areas)
+processing.run("native:extractbyattribute", {
+    'INPUT': '/tmp/polygons.gpkg',
+    'FIELD': 'value',
+    'OPERATOR': 0,  # "="
+    'VALUE': '1',
+    'OUTPUT': '/tmp/filtered.gpkg'
+})
+
+# 4. Simplify
+processing.run("native:simplifygeometries", {
+    'INPUT': '/tmp/filtered.gpkg',
+    'METHOD': 0,  # Douglas-Peucker
+    'TOLERANCE': 5,  # in CRS units
+    'OUTPUT': '/tmp/simplified.gpkg'
+})
+
+# 5. Filter small polygons by area
+processing.run("native:extractbyexpression", {
+    'INPUT': '/tmp/simplified.gpkg',
+    'EXPRESSION': '$area > 100',
+    'OUTPUT': '/path/to/final_output.gpkg'
+})

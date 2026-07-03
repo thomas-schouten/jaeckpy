@@ -1,6 +1,6 @@
 layer = iface.activeLayer()
 with edit(layer):
     for feature in layer.getFeatures():
-        if feature["code"] == "G-Fels-gr":
-            feature["code"] = "Bl-ak"
+        if feature["Kategorie"] == "Gefahrenquelle Steinschlag":
+            feature["Kategorie"] = "St"
             layer.updateFeature(feature)

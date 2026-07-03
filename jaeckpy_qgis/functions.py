@@ -33,10 +33,11 @@ from qgis.core import (
     QgsSymbolLayer,
     QgsProperty,
     QgsUnitTypes,
+    edit
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtGui import QFont, QColor
+from qgis.PyQt.QtGui import QFont, QFontMetrics, QColor
 from qgis.utils import iface
 from qgis.PyQt.QtPrintSupport import QPrinter
 
@@ -46,6 +47,36 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QVariant
 import processing
+from datetime import date
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+def compute_diagonalfeld(ik30, ik100, ik300, kategorie):
+    DIAGONALFELD_KATEGORIES = ["Hm", "St", "Rs"]
+
+    if kategorie in DIAGONALFELD_KATEGORIES:
+        if ik30 == 2 or ik100 == 1 or ik300 == 2:
+            return "oberes Diagonalfeld"
+    return None
+
+
+def get_target_layer(group, layer_name):
+    for tree_layer in group.findLayers():
+        if tree_layer.name() == layer_name:
+            return tree_layer.layer()
+    print(f"  WARNING: Target layer '{layer_name}' not found in group.")
+    return None
+
+
+def read_int(feature, col):
+    val = feature[col]
+    try:
+        v = int(val)
+        return v if v in [1, 2, 3] else None
+    except (TypeError, ValueError):
+        return None
 
 # ============================================================
 # GET RECTANGLE GEOMETRY FROM LAYER
@@ -192,8 +223,10 @@ def create_layout(
     rect_geom,
     rect_name, 
     scale, 
+    title = "Karte",
     north_arrow_path=QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg", 
-    margin_mm=5):
+    margin_mm=5
+):
     """
     Create a new print layout with a map, legend area, north arrow and scale bar.
 
@@ -287,16 +320,31 @@ def create_layout(
 
     # LEGEND TEXT
     legend = QgsLayoutItemLabel(layout)
-    legend.setText(
-        f"Gefahrenkarte Greifensee\n"
-        f"Kartierungsgrundlage {rect_name}\n"
+    font = QFont("Arial", 12)
+    fm = QFontMetrics(font)
+    lines = [
+        "Gefahrenkarte Greifensee",
+        f"{title} {rect_name}",
         "Situation 1:10'000"
-    )
-    legend.setFont(QFont("Arial", 12))
-    legend.attemptMove(QgsLayoutPoint(margin_mm + 12, margin_mm + 2.5))
-    legend.attemptResize(QgsLayoutSize(50, 20))
-    layout.addItem(legend)
+    ]
+    max_text_width_px = max(fm.horizontalAdvance(line) for line in lines)
 
+    dpi = layout.renderContext().dpi()
+    mm_per_px = 25.4 / dpi
+    max_text_width_mm = max_text_width_px * mm_per_px
+
+    box_width = 12 + max_text_width_mm + 5
+
+    # Resize the white box
+    legend_box.attemptResize(QgsLayoutSize(box_width, 23))
+
+    # Set up and add legend text
+    legend.setText("\n".join(lines))
+    legend.setFont(font)
+    legend.attemptMove(QgsLayoutPoint(margin_mm + 12, margin_mm + 2.5))
+    legend.attemptResize(QgsLayoutSize(max_text_width_mm + 5, 20))
+    layout.addItem(legend)
+    
     # SCALE BAR with white box behind it
     scale_box = QgsLayoutItemLabel(layout)
     scale_box.setText("")
@@ -488,6 +536,7 @@ def make_map(
     north_arrow_path=QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg", 
     rectangle_name_field="Name",
     layer_name="Kartenblaetter",
+    title="Karte",
     margin_mm=5,
     open_map=True,
     save_map=False,
@@ -550,6 +599,7 @@ def make_map(
         rect_geom,
         rectangle_name,
         scale=scale,
+        title=title,
         north_arrow_path=north_arrow_path,
         margin_mm=margin_mm,
     )
@@ -669,7 +719,6 @@ def generate_kdp_polygons(
     Merges adjacent/overlapping polygons per colour group,
     then writes the result to the target layer (only the COLOUR_COL field is kept).
     """
-    print("hello")
     # --- Get source layer ---
     source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
     if not source_layers:
@@ -718,6 +767,7 @@ def generate_kdp_polygons(
 
         if target_layer is None:
             raise Exception(f"Layer '{TARGET_LAYER_NAME}' not found in group '{TARGET_LAYER_GROUP}'.")
+        
     else:
         layers = QgsProject.instance().mapLayersByName(TARGET_LAYER_NAME)
         if not layers:
@@ -734,7 +784,7 @@ def generate_kdp_polygons(
 
     features_to_add = []
     for feature in source_layer.getFeatures():
-        if feature[KATEGORIE_COL] not in ["pRu", "sRu"]:
+        if feature[KATEGORIE_COL] not in ["Rp", "Rs"]:
             continue
         if feature[COLOUR_COL] not in ["yellow", "brown"]:
             continue
@@ -828,6 +878,236 @@ def generate_kdp_polygons(
     print(f"Done — '{TARGET_LAYER_NAME}' updated with {len(final_features)} polygon(s).")
 
 
+def generate_ik_polygons(
+        SOURCE_LAYER_NAME,
+        KATEGORIE_COL,
+        PROCESSES=None,
+        TARGET_LAYER_GROUP=None,
+        RECURRENCES=[30, 100, 300, 1000],
+        PQ_ID_COL="pq_id",
+        DEBUG=False
+    ):
+    today = date.today().isoformat()
+
+    source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
+    if not source_layers:
+        raise Exception(f"Source layer '{SOURCE_LAYER_NAME}' not found.")
+    source_layer = source_layers[0]
+
+    if TARGET_LAYER_GROUP:
+        root  = QgsProject.instance().layerTreeRoot()
+        group = root.findGroup(TARGET_LAYER_GROUP)
+        if not group:
+            raise Exception(f"Group '{TARGET_LAYER_GROUP}' not found in layer tree.")
+
+    PROCESS_MAP = {
+        "Hm":  {"p_typ": 13,   "recurrence": True},
+        "St":  {"p_typ": 11,   "recurrence": True},
+        "Rs":  {"p_typ": 12,   "recurrence": True},
+        "Rp":  {"p_typ": None, "recurrence": False},
+        "nnG": {"p_typ": None, "recurrence": False},
+    }
+
+    # ── DEBUG: inspect source layer fields and values ─────────────────────────
+    if DEBUG:
+        print("=== DEBUG: Source layer fields ===")
+        feat = next(source_layer.getFeatures())
+        for i, f in enumerate(source_layer.fields()):
+            print(f"  {i}: '{f.name()}' = {repr(feat[f.name()])}")
+
+        print(f"\n=== DEBUG: First 5 Rp features ===")
+        count = 0
+        for feat in source_layer.getFeatures():
+            if feat[KATEGORIE_COL] == "Rp":
+                print(f"  IK={repr(feat['IK'])}, all={[feat[f.name()] for f in source_layer.fields()]}")
+                count += 1
+            if count >= 5:
+                break
+
+        print(f"\n=== DEBUG: Filter counts ===")
+        n_notnull   = sum(1 for f in source_layer.getFeatures() if f[KATEGORIE_COL] and str(f[KATEGORIE_COL]).strip() != 'NULL')
+        n_proc_map  = sum(1 for f in source_layer.getFeatures() if f[KATEGORIE_COL] in PROCESS_MAP)
+        n_processes = sum(1 for f in source_layer.getFeatures() if PROCESSES is None or f[KATEGORIE_COL] in PROCESSES)
+        n_all       = sum(1 for f in source_layer.getFeatures()
+                        if f[KATEGORIE_COL] and str(f[KATEGORIE_COL]).strip() != 'NULL'
+                        and f[KATEGORIE_COL] in PROCESS_MAP
+                        and (PROCESSES is None or f[KATEGORIE_COL] in PROCESSES))
+        print(f"  Not null:           {n_notnull}")
+        print(f"  In PROCESS_MAP:     {n_proc_map}")
+        print(f"  In PROCESSES:       {n_processes}")
+        print(f"  Pass all filters:   {n_all}")
+        print(f"  PROCESSES={PROCESSES}")
+        raise Exception("DEBUG STOP")
+    # ── END DEBUG ─────────────────────────────────────────────────────────────
+
+    from collections import defaultdict
+    buckets = defaultdict(lambda: {"features": [], "attrs_list": []})
+
+    skipped = 0
+
+    for feature in source_layer.getFeatures():
+        kategorie = feature[KATEGORIE_COL]
+        if not kategorie or str(kategorie).strip() == 'NULL' or kategorie not in PROCESS_MAP:
+            skipped += 1
+            continue
+        if PROCESSES is not None and kategorie not in PROCESSES:
+            skipped += 1
+            continue
+
+        proc     = PROCESS_MAP[kategorie]
+        p_typ    = proc["p_typ"]
+        pq_id    = feature[PQ_ID_COL]
+        geometry = feature.geometry()
+
+        if proc["recurrence"]:
+            ik30   = read_int(feature, "IK30")
+            ik100  = read_int(feature, "IK100")
+            ik300  = read_int(feature, "IK300")
+            ik1000 = read_int(feature, "IK1000")
+            ik_vals = {30: ik30, 100: ik100, 300: ik300, 1000: ik1000}
+            # diagonalfeld = compute_diagonalfeld(ik30, ik100, ik300, kategorie)
+
+            for recurrence in RECURRENCES:
+                ik_val = ik_vals[recurrence]
+                if ik_val is None:
+                    continue
+
+                target_name = f"{kategorie}_ik{recurrence}"
+                buckets[target_name]["features"].append(geometry)
+                buckets[target_name]["attrs_list"].append({
+                    "pq_id":             pq_id,
+                    "p_typ":             p_typ,
+                    # "diagonalfeld":      diagonalfeld,
+                    f"int_{recurrence}": ik_val,
+                    "change_date":       today,
+                })
+
+        elif kategorie == "Rp":
+            ik_val = read_int(feature, "IK pRu")
+            if ik_val is None:
+                skipped += 1
+                continue
+            target_name = f"{kategorie}_ik"
+            buckets[target_name]["features"].append(geometry)
+            buckets[target_name]["attrs_list"].append({
+                "pq_id":       pq_id,
+                "int":         ik_val,
+                "change_date": today,
+            })
+
+        elif kategorie == "nnG":
+            target_name = f"{kategorie}"
+            buckets[target_name]["features"].append(geometry)
+            buckets[target_name]["attrs_list"].append({
+                "pq_id":       pq_id,
+                "change_date": today,
+            })
+
+    # ── DEBUG: inspect buckets ────────────────────────────────────────────────
+    if DEBUG:
+        print("=== DEBUG: Buckets after feature loop ===")
+        for target_name, bucket in buckets.items():
+            print(f"  {target_name}: {len(bucket['features'])} features")
+        print(f"  Skipped: {skipped}")
+        raise Exception("DEBUG STOP 2")
+    # ── END DEBUG ─────────────────────────────────────────────────────────────
+
+    # ── Step 2: Get perimeter for clipping ───────────────────────────────────
+    perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
+    if not perimeter_layers:
+        raise Exception("Layer 'Syn_Perimeter' not found.")
+    perimeter_layer = perimeter_layers[0]
+
+    # ── Step 3: Per bucket — build temp layer, dissolve, clip, write ─────────
+    copied = 0
+    crs_wkt = source_layer.crs().toWkt()
+
+    for target_name, bucket in buckets.items():
+        target_layer = get_target_layer(group, target_name)
+        if not target_layer:
+            print(f"  Target layer '{target_name}' not found, skipping.")
+            continue
+
+        # ── DEBUG: inspect target layer ───────────────────────────────────────
+        if DEBUG:
+            print(f"=== DEBUG: Target layer '{target_name}' ===")
+            print(f"  Fields: {[f.name() for f in target_layer.fields()]}")
+            print(f"  Feature count before: {target_layer.featureCount()}")
+        # ── END DEBUG ─────────────────────────────────────────────────────────
+
+        # Build temp layer with raw geometries
+        temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "tmp", "memory")
+        temp_provider = temp_layer.dataProvider()
+        temp_provider.addAttributes([QgsField("dissolve_dummy", QVariant.Int)])
+        temp_layer.updateFields()
+
+        temp_features = []
+        for geom in bucket["features"]:
+            f = QgsFeature(temp_layer.fields())
+            f.setGeometry(geom.convertToType(QgsWkbTypes.PolygonGeometry, False))
+            f["dissolve_dummy"] = 1
+            temp_features.append(f)
+        temp_provider.addFeatures(temp_features)
+        temp_layer.updateExtents()
+
+       # Fix geometries
+        fix_result = processing.run("native:fixgeometries", {
+            "INPUT": temp_layer,
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+
+        # Dissolve
+        dissolve_result = processing.run("native:dissolve", {
+            "INPUT": fix_result["OUTPUT"],
+            "FIELD": [],
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+
+        # Singlepart
+        singlepart_result = processing.run("native:multiparttosingleparts", {
+            "INPUT": dissolve_result["OUTPUT"],
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+
+        # Clip to perimeter
+        clip_result = processing.run("native:clip", {
+            "INPUT": singlepart_result["OUTPUT"],
+            "OVERLAY": perimeter_layer,
+            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+        })
+        clipped_layer = clip_result["OUTPUT"]
+
+        # Write to target layer
+        target_fields = [f.name() for f in target_layer.fields()]
+        repr_attrs = bucket["attrs_list"][0] if bucket["attrs_list"] else {}
+
+        new_features = []
+        for feat in clipped_layer.getFeatures():
+            geom = feat.geometry()
+            # Convert multipolygon to single parts
+            if geom.isMultipart():
+                parts = geom.asGeometryCollection()
+            else:
+                parts = [geom]
+            
+            for part in parts:
+                new_feat = QgsFeature(target_layer.fields())
+                new_feat.setGeometry(part)
+                for col, val in repr_attrs.items():
+                    if col in target_fields:
+                        new_feat[col] = val
+                new_features.append(new_feat)
+
+        with edit(target_layer):
+            target_layer.deleteFeatures([f.id() for f in target_layer.getFeatures()])
+            target_layer.addFeatures(new_features)
+
+        copied += len(new_features)
+        print(f"  {target_name}: {len(new_features)} polygon(s) written")
+
+    print(f"\nDone! {copied} features written, {skipped} skipped.")
+
+
 def set_visible_layers(visible_layers):
     project = QgsProject.instance()
     root = project.layerTreeRoot()
@@ -840,12 +1120,12 @@ def set_visible_layers(visible_layers):
         node.setItemVisibilityChecked(lyr.name() in visible_layers)
 
 
-def set_style(
+def set_kdp_style(
         layer,
         field_name = None,
         svg_folder = None,
         marker_size = 4.5,
-        line_width = .25,
+        line_width = .5,
         marker_offset = None,
         marker_int = None,
         opacity = 0.5,
@@ -862,7 +1142,7 @@ def set_style(
         marker_offset = marker_size / 8
     
     if marker_int == None:
-        marker_int = marker_size * 2
+        marker_int = marker_size * 1.25
     
     # ── DEBUG ──────────────────────────────────────────────────────────────
     if DEBUG is True:
@@ -896,7 +1176,7 @@ def set_style(
 
         if layer.geometryType() == 1:  # Line
             line_layer = QgsSimpleLineSymbolLayer()
-            line_layer.setColor(QColor("black"))
+            line_layer.setColor(QColor("#b71c1c"))
             line_layer.setWidth(line_width)
 
             svg_marker = QgsSvgMarkerSymbolLayer(svg_path)
@@ -951,3 +1231,43 @@ def set_style(
     layer.setRenderer(renderer)
     layer.triggerRepaint()
     iface.layerTreeView().refreshLayerSymbology(layer.id())
+
+
+def set_ik_style(layer, field_name="int", opacity=0.5):
+    """
+    Colours polygons by intensity value (int):
+      0 - transparent, no edge
+      1 - yellow
+      2 - blue  
+      3 - red
+    """
+    INTENSITY_STYLES = {
+        0: {"fill": None,             "edge": None},
+        1: {"fill": "#49c2f1",      "edge": "#49c2f1"},
+        2: {"fill": "#f3e730",      "edge": "#f3e730"},
+        3: {"fill": "#e83b3a",      "edge": "#e83b3a"},
+    }
+
+    rules = QgsRuleBasedRenderer.Rule(None)
+
+    for intensity, style in INTENSITY_STYLES.items():
+        sym = QgsFillSymbol.createSimple({})
+
+        if style["fill"] is None:
+            # Fully transparent, no border
+            sym.symbolLayer(0).setBrushStyle(Qt.NoBrush)
+            sym.symbolLayer(0).setStrokeStyle(Qt.NoPen)
+        else:
+            sym.symbolLayer(0).setColor(QColor(style["fill"]))
+            sym.symbolLayer(0).setStrokeColor(QColor(style["fill"]))
+            sym.symbolLayer(0).setStrokeWidth(0.5)
+            sym.setOpacity(opacity)
+
+        rule = QgsRuleBasedRenderer.Rule(sym)
+        rule.setFilterExpression(f'"{field_name}" = {intensity}')
+        rule.setLabel(str(intensity))
+        rules.appendChild(rule)
+
+    renderer = QgsRuleBasedRenderer(rules)
+    layer.setRenderer(renderer)
+    layer.triggerRepaint()

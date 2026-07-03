@@ -66,7 +66,7 @@ functions.set_visible_layers(visible_layers)
 
 # Set correct style for KdP layers
 for layer_name in ["Point", "Line", "Polygon"]:
-    functions.set_style(
+    functions.set_kdp_style(
         QgsProject.instance().mapLayersByName(f"KdP_{layer_name}")[0],
         field_name="KdP colour" if layer_name == "Polygon" else "code",   # Spalte wo Name von den Symbolen definiert ist
         svg_folder=r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\G_GIS\03_Geometrie\J_Symbole"
@@ -74,7 +74,7 @@ for layer_name in ["Point", "Line", "Polygon"]:
 
 # --- Generate maps ---
 # Subselect map sheets, if needed
-select_rectangle = ["Bäretswil Nord"]   # Name von gewünschte Kartenblatt eingeben, wenn Liste leer bleibt werden alle Kartenblätter generiert.
+select_rectangle = ["Bäretswil/Wetzikon"]   # Name von gewünschte Kartenblatt eingeben, wenn Liste leer bleibt werden alle Kartenblätter generiert.
 
 # Loop through rectangles and make a map for each
 for rectangle in rectangles:
@@ -87,8 +87,11 @@ for rectangle in rectangles:
     map = functions.make_map(
         rectangle_name = rectangle,
         layer_name = "Kartenblaetter",
+        title = "Karte der Phänomene",
         scale = 1e4,
         open_map = False,
         save_map = True,
         output_path = output_path
     )
+    
+print("Finished!")
