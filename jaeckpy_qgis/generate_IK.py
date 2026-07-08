@@ -13,15 +13,21 @@ Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'funct
 - 'generate_maps.py' zum Generieren von die Kartenblätter
 """
 
-# -- Config ------------------------------------------------
+# --- Config ------------------------------------------------
 POLYGON_SOURCE_LAYER_NAME   = "Grundlage KpP_IK_Feldaufzeichungen_20260430JF"
 POLYGON_TARGET_GROUP_NAME   = "IK"
-
-# Set source and target layers for polygons
 KATEGORIE_COL     = "Kategorie"     # Spalte mit Kategorie der Polygonen
-PROCESSES           = ["Rp", "Rs", "St"]
-RECURRENCES         = [30, 100, 300, 1000]
+RECURRENCES         = [100]#, 100, 300, 1000]
 MAP_SHEETS          = "Kartenblaetter"    # Layer mit Kartenblätter
+
+# Single source of truth: comment/uncomment a line to include/exclude a process
+PROCESS_NAMES = {
+     "Hm": "Hangmuren",
+    # "Rp": "Permanente Rutschungen",
+    # "Rs": "Spontane Rutschungen",
+    # "St": "Steinschlag",
+}
+PROCESSES = list(PROCESS_NAMES.keys())
 
 # Output path
 output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\3 Untersuchungen\Feldkartierung\IK_test"
@@ -39,14 +45,6 @@ functions.generate_ik_polygons(
     RECURRENCES=RECURRENCES,
     DEBUG=False
 )
-
-# --- Generate maps ---
-PROCESS_NAMES = {
-    "Rp": "Permanente Rutschungen",
-    "Rs": "Spontane Rutschungen",
-    "Hm": "Hangmuren",
-    "St": "Steinschlag",
-}
 
 for PROCESS in PROCESSES:
     PRO_RECS = [None] if PROCESS == "Rp" else RECURRENCES
@@ -71,19 +69,20 @@ for PROCESS in PROCESSES:
         )
 
         # Subselect map sheets, if needed
-        select_rectangle = ["Bäretswil/Wetzikon"]#, "Bäretswil Nord"]
+        select_rectangle = ["Bäretswil/Wetzikon", "Bäretswil Nord"]
         for rectangle in rectangles:
             if select_rectangle and rectangle not in select_rectangle:
                 continue
 
             map = functions.make_map(
                 rectangle_name=rectangle,
+                type=f"{PROCESS}" if RECURRENCE is None else f"{PROCESS}_HQ{RECURRENCE}",
                 layer_name="Kartenblaetter",
                 title=f"Intensitätskarte {PROCESS_NAMES[PROCESS]}" if RECURRENCE is None else f"Intensitätskarte {PROCESS_NAMES[PROCESS]} HQ{RECURRENCE}",
                 scale=1e4,
                 open_map=False,
                 save_map=True,
-                output_path=f"{output_path}\\{PROCESS}"
+                output_path=output_path
             )
     
 print("Finished!")

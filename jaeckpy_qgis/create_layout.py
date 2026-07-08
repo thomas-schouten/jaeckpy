@@ -175,7 +175,7 @@ def add_coordinate_ticks(
 # CREATE LAYOUT
 # ============================================================
 
-def create_layout(name, orientation, rect_geom, scale, north_arrow_path, margin_mm=5):
+def create_layout(rectangle_name, rectangle_type, orientation, rect_geom, scale, north_arrow_path, margin_mm=5):
     project = QgsProject.instance()
     manager = project.layoutManager()
 
@@ -246,7 +246,7 @@ def create_layout(name, orientation, rect_geom, scale, north_arrow_path, margin_
     legend = QgsLayoutItemLabel(layout)
     legend.setText(
         f"Gefahrenkarte Greifensee\n"
-        f"Kartierungsgrundlage {rectangle_name}\n"
+        f"{rectangle_type} {rectangle_name}\n"
         "Situation 1:10'000"
     )
     legend.setFont(QFont("Arial", 12))
@@ -279,7 +279,7 @@ def create_layout(name, orientation, rect_geom, scale, north_arrow_path, margin_
     add_coordinate_ticks(map_item, interval_x=1000, interval_y=1000)
 
     layout.refresh()
-    print(f"✅ Layout '{name}' created")
+    print(f"✅ Layout '{rectangle_name}' created")
     return layout
 
 
@@ -295,6 +295,7 @@ rect_geom = get_rectangle_geometry(
 
 create_layout(
     layout_name_landscape,
+    
     QgsLayoutItemPage.Orientation.Landscape,
     rect_geom,
     scale,

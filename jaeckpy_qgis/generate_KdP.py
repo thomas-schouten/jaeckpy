@@ -86,6 +86,7 @@ for rectangle in rectangles:
     # Make map
     map = functions.make_map(
         rectangle_name = rectangle,
+        rectangle_type = "Karte der Phänomene",
         layer_name = "Kartenblaetter",
         title = "Karte der Phänomene",
         scale = 1e4,

@@ -62,12 +62,36 @@ def compute_diagonalfeld(ik30, ik100, ik300, kategorie):
     return None
 
 
-def get_target_layer(group, layer_name):
+def get_target_layer(group, layer_name, fields=None, geometry_type="Polygon", crs=None):
+    """
+    Finds a layer named layer_name inside group (recursively). If it doesn't
+    exist, creates a new memory layer with the given fields and adds it to
+    the top of the group.
+    """
     for tree_layer in group.findLayers():
         if tree_layer.name() == layer_name:
             return tree_layer.layer()
-    print(f"  WARNING: Target layer '{layer_name}' not found in group.")
-    return None
+
+    # Not found — create it
+    if crs is None:
+        crs = QgsProject.instance().crs()
+
+    layer = QgsVectorLayer(f"{geometry_type}?crs={crs.authid()}", layer_name, "memory")
+
+    if fields is None:
+        fields = [
+            QgsField("pq_id", QVariant.String),
+            QgsField("change_date", QVariant.String),
+        ]
+
+    layer.dataProvider().addAttributes(fields)
+    layer.updateFields()
+
+    QgsProject.instance().addMapLayer(layer, False)  # False = don't add to legend root directly
+    group.insertLayer(0, layer)
+
+    print(f"  Layer '{layer_name}' not found — created new layer with fields: {[f.name() for f in fields]}")
+    return layer
 
 
 def read_int(feature, col):
@@ -321,29 +345,38 @@ def create_layout(
     # LEGEND TEXT
     legend = QgsLayoutItemLabel(layout)
     font = QFont("Arial", 12)
-    fm = QFontMetrics(font)
     lines = [
         "Gefahrenkarte Greifensee",
-        f"{title} {rect_name}",
+        title,
+        rect_name,
         "Situation 1:10'000"
     ]
-    max_text_width_px = max(fm.horizontalAdvance(line) for line in lines)
 
-    dpi = layout.renderContext().dpi()
-    mm_per_px = 25.4 / dpi
-    max_text_width_mm = max_text_width_px * mm_per_px
-
-    box_width = 12 + max_text_width_mm + 5
-
-    # Resize the white box
-    legend_box.attemptResize(QgsLayoutSize(box_width, 23))
-
-    # Set up and add legend text
     legend.setText("\n".join(lines))
     legend.setFont(font)
-    legend.attemptMove(QgsLayoutPoint(margin_mm + 12, margin_mm + 2.5))
-    legend.attemptResize(QgsLayoutSize(max_text_width_mm + 5, 20))
     layout.addItem(legend)
+
+    # Let QGIS compute the exact size needed for this text/font in layout units (mm)
+    legend.adjustSizeToText()
+    text_size = legend.sizeWithUnits()
+    text_width_mm = text_size.width() + 2.0    # buffer against word-wrap on the longest line
+    text_height_mm = text_size.height() + .5  # buffer against bottom-line clipping
+
+    top_padding_mm = 2.5
+    bottom_padding_mm = 2.5
+    right_padding_mm = top_padding_mm      # right margin = top margin
+    left_text_offset_mm = 12               # left margin bigger, reserved for north arrow
+
+    box_width = left_text_offset_mm + text_width_mm + right_padding_mm
+    box_height = top_padding_mm + text_height_mm + bottom_padding_mm
+
+    north_arrow_bottom_mm = 5 + 10
+    box_height = max(box_height, north_arrow_bottom_mm + bottom_padding_mm)
+
+    legend_box.attemptResize(QgsLayoutSize(box_width, box_height))
+
+    legend.attemptMove(QgsLayoutPoint(margin_mm + left_text_offset_mm, margin_mm + top_padding_mm))
+    legend.attemptResize(QgsLayoutSize(text_width_mm, text_height_mm))
     
     # SCALE BAR with white box behind it
     scale_box = QgsLayoutItemLabel(layout)
@@ -458,7 +491,7 @@ def make_safe_filename(name):
     return re.sub(r'[<>:"/\\|?*]', '_', name)
 
 
-def export_layout_to_pdf(rect_name, layout, output_path):
+def export_layout_to_pdf(rect_name, type, layout, output_path):
     """
     Export a QgsPrintLayout to a PDF file, replacing any existing file with the same name.
     
@@ -479,7 +512,7 @@ def export_layout_to_pdf(rect_name, layout, output_path):
     rect_name_safe = make_safe_filename(rect_name)
 
     # Full output path
-    output_file = os.path.join(output_path, f"{rect_name_safe}.pdf")
+    output_file = os.path.join(output_path, type, f"{rect_name_safe}_{type}.pdf")
 
     # Delete existing file if it exists
     if os.path.exists(output_file):
@@ -530,6 +563,7 @@ def get_rectangles(layer_name):
 
 def make_map(
     rectangle_name,
+    type,
     orientation="adjust",
     scale=1e4,
     layout_name="Temp",
@@ -619,7 +653,7 @@ def make_map(
         
     if save_map == True:
         # Save map
-        export_layout_to_pdf(rectangle_name, layout, output_path)
+        export_layout_to_pdf(rectangle_name, type, layout, output_path)
 
     if print_map == True:
         # Print layout
@@ -710,6 +744,10 @@ def generate_kdp_polygons(
         KATEGORIE_COL,
         COLOUR_COL,
         TARGET_LAYER_GROUP=None,
+        SMOOTH=True,
+        SMOOTH_ITERATIONS=1,
+        SMOOTH_OFFSET=0.2,
+        SMOOTH_MAX_ANGLE=180,
         DEBUG=False
     ):
     """
@@ -846,13 +884,26 @@ def generate_kdp_polygons(
         })
         dissolved_layer = merge_result["OUTPUT"]
 
+    # --- Smooth polygons (Optional) ---
+    if SMOOTH:
+        smooth_result = processing.run("native:smoothgeometry", {
+            "INPUT": dissolved_layer,
+            "ITERATIONS": SMOOTH_ITERATIONS,
+            "OFFSET": SMOOTH_OFFSET,
+            "MAX_ANGLE": SMOOTH_MAX_ANGLE,
+            "OUTPUT": "memory:",
+        })
+        smoothed_layer = smooth_result["OUTPUT"]
+    else:
+        smoothed_layer = dissolved_layer
+
     # --- Clip dissolved polygons to Syn_Perimeter ---
     perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
     if not perimeter_layers:
         raise Exception("Layer 'Syn_Perimeter' not found.")
     
     clip_result = processing.run("native:clip", {
-        "INPUT": dissolved_layer,
+        "INPUT": smoothed_layer,
         "OVERLAY": perimeter_layers[0],
         "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
     })
@@ -885,6 +936,10 @@ def generate_ik_polygons(
         TARGET_LAYER_GROUP=None,
         RECURRENCES=[30, 100, 300, 1000],
         PQ_ID_COL="pq_id",
+        SMOOTH=True,
+        SMOOTH_ITERATIONS=1,
+        SMOOTH_OFFSET=0.2,
+        SMOOTH_MAX_ANGLE=180,
         DEBUG=False
     ):
     today = date.today().isoformat()
@@ -908,40 +963,11 @@ def generate_ik_polygons(
         "nnG": {"p_typ": None, "recurrence": False},
     }
 
-    # ── DEBUG: inspect source layer fields and values ─────────────────────────
-    if DEBUG:
-        print("=== DEBUG: Source layer fields ===")
-        feat = next(source_layer.getFeatures())
-        for i, f in enumerate(source_layer.fields()):
-            print(f"  {i}: '{f.name()}' = {repr(feat[f.name()])}")
-
-        print(f"\n=== DEBUG: First 5 Rp features ===")
-        count = 0
-        for feat in source_layer.getFeatures():
-            if feat[KATEGORIE_COL] == "Rp":
-                print(f"  IK={repr(feat['IK'])}, all={[feat[f.name()] for f in source_layer.fields()]}")
-                count += 1
-            if count >= 5:
-                break
-
-        print(f"\n=== DEBUG: Filter counts ===")
-        n_notnull   = sum(1 for f in source_layer.getFeatures() if f[KATEGORIE_COL] and str(f[KATEGORIE_COL]).strip() != 'NULL')
-        n_proc_map  = sum(1 for f in source_layer.getFeatures() if f[KATEGORIE_COL] in PROCESS_MAP)
-        n_processes = sum(1 for f in source_layer.getFeatures() if PROCESSES is None or f[KATEGORIE_COL] in PROCESSES)
-        n_all       = sum(1 for f in source_layer.getFeatures()
-                        if f[KATEGORIE_COL] and str(f[KATEGORIE_COL]).strip() != 'NULL'
-                        and f[KATEGORIE_COL] in PROCESS_MAP
-                        and (PROCESSES is None or f[KATEGORIE_COL] in PROCESSES))
-        print(f"  Not null:           {n_notnull}")
-        print(f"  In PROCESS_MAP:     {n_proc_map}")
-        print(f"  In PROCESSES:       {n_processes}")
-        print(f"  Pass all filters:   {n_all}")
-        print(f"  PROCESSES={PROCESSES}")
-        raise Exception("DEBUG STOP")
-    # ── END DEBUG ─────────────────────────────────────────────────────────────
-
     from collections import defaultdict
-    buckets = defaultdict(lambda: {"features": [], "attrs_list": []})
+    # buckets[target_name][attr_key] = {"features": [...], "attrs": {...}}
+    # attr_key is a tuple of the "variable" attrs (the ones that differ per feature,
+    # e.g. int_30, pq_id) so geometries only ever get grouped with attrs that match exactly.
+    buckets = defaultdict(lambda: defaultdict(lambda: {"features": [], "attrs": None}))
 
     skipped = 0
 
@@ -965,7 +991,6 @@ def generate_ik_polygons(
             ik300  = read_int(feature, "IK300")
             ik1000 = read_int(feature, "IK1000")
             ik_vals = {30: ik30, 100: ik100, 300: ik300, 1000: ik1000}
-            # diagonalfeld = compute_diagonalfeld(ik30, ik100, ik300, kategorie)
 
             for recurrence in RECURRENCES:
                 ik_val = ik_vals[recurrence]
@@ -973,14 +998,20 @@ def generate_ik_polygons(
                     continue
 
                 target_name = f"{kategorie}_ik{recurrence}"
-                buckets[target_name]["features"].append(geometry)
-                buckets[target_name]["attrs_list"].append({
+                attrs = {
                     "pq_id":             pq_id,
                     "p_typ":             p_typ,
-                    # "diagonalfeld":      diagonalfeld,
                     f"int_{recurrence}": ik_val,
                     "change_date":       today,
-                })
+                }
+                # Key on the actual intensity value (and pq_id, in case you want to
+                # keep provenance separate too) — geometries only dissolve together
+                # when every attribute matches exactly.
+                attr_key = (ik_val,)
+
+                b = buckets[target_name][attr_key]
+                b["features"].append(geometry)
+                b["attrs"] = attrs  # identical for every feature sharing this attr_key
 
         elif kategorie == "Rp":
             ik_val = read_int(feature, "IK pRu")
@@ -988,124 +1019,380 @@ def generate_ik_polygons(
                 skipped += 1
                 continue
             target_name = f"{kategorie}_ik"
-            buckets[target_name]["features"].append(geometry)
-            buckets[target_name]["attrs_list"].append({
+            attrs = {
                 "pq_id":       pq_id,
                 "int":         ik_val,
                 "change_date": today,
-            })
+            }
+            attr_key = (ik_val,)
+            b = buckets[target_name][attr_key]
+            b["features"].append(geometry)
+            b["attrs"] = attrs
 
         elif kategorie == "nnG":
             target_name = f"{kategorie}"
-            buckets[target_name]["features"].append(geometry)
-            buckets[target_name]["attrs_list"].append({
+            attrs = {
                 "pq_id":       pq_id,
                 "change_date": today,
-            })
+            }
+            attr_key = ("nnG",)  # no varying attribute, everything dissolves together
+            b = buckets[target_name][attr_key]
+            b["features"].append(geometry)
+            b["attrs"] = attrs
 
-    # ── DEBUG: inspect buckets ────────────────────────────────────────────────
-    if DEBUG:
-        print("=== DEBUG: Buckets after feature loop ===")
-        for target_name, bucket in buckets.items():
-            print(f"  {target_name}: {len(bucket['features'])} features")
-        print(f"  Skipped: {skipped}")
-        raise Exception("DEBUG STOP 2")
-    # ── END DEBUG ─────────────────────────────────────────────────────────────
-
-    # ── Step 2: Get perimeter for clipping ───────────────────────────────────
     perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
     if not perimeter_layers:
         raise Exception("Layer 'Syn_Perimeter' not found.")
     perimeter_layer = perimeter_layers[0]
 
-    # ── Step 3: Per bucket — build temp layer, dissolve, clip, write ─────────
     copied = 0
     crs_wkt = source_layer.crs().toWkt()
 
-    for target_name, bucket in buckets.items():
+    for target_name, attr_groups in buckets.items():
         target_layer = get_target_layer(group, target_name)
         if not target_layer:
             print(f"  Target layer '{target_name}' not found, skipping.")
             continue
 
-        # ── DEBUG: inspect target layer ───────────────────────────────────────
-        if DEBUG:
-            print(f"=== DEBUG: Target layer '{target_name}' ===")
-            print(f"  Fields: {[f.name() for f in target_layer.fields()]}")
-            print(f"  Feature count before: {target_layer.featureCount()}")
-        # ── END DEBUG ─────────────────────────────────────────────────────────
+        target_fields = [f.name() for f in target_layer.fields()]
+        all_new_features = []
 
-        # Build temp layer with raw geometries
+        # Process each attribute group separately: dissolve only geometries
+        # that share the exact same attrs, so attrs never get misassigned.
+        for attr_key, group_data in attr_groups.items():
+            temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "tmp", "memory")
+            temp_provider = temp_layer.dataProvider()
+            temp_provider.addAttributes([QgsField("dissolve_dummy", QVariant.Int)])
+            temp_layer.updateFields()
+
+            temp_features = []
+            for geom in group_data["features"]:
+                f = QgsFeature(temp_layer.fields())
+                f.setGeometry(geom.convertToType(QgsWkbTypes.PolygonGeometry, False))
+                f["dissolve_dummy"] = 1
+                temp_features.append(f)
+            temp_provider.addFeatures(temp_features)
+            temp_layer.updateExtents()
+
+            fix_result = processing.run("native:fixgeometries", {
+                "INPUT": temp_layer,
+                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            })
+            dissolve_result = processing.run("native:dissolve", {
+                "INPUT": fix_result["OUTPUT"],
+                "FIELD": [],
+                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            })
+            singlepart_result = processing.run("native:multiparttosingleparts", {
+                "INPUT": dissolve_result["OUTPUT"],
+                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            })
+
+            if SMOOTH:
+                smooth_result = processing.run("native:smoothgeometry", {
+                    "INPUT": singlepart_result["OUTPUT"],
+                    "ITERATIONS": SMOOTH_ITERATIONS,
+                    "OFFSET": SMOOTH_OFFSET,
+                    "MAX_ANGLE": SMOOTH_MAX_ANGLE,
+                    "OUTPUT": "memory:",
+                })
+                smoothed_layer = smooth_result["OUTPUT"]
+            else:
+                smoothed_layer = singlepart_result["OUTPUT"]
+
+            clip_result = processing.run("native:clip", {
+                "INPUT": smoothed_layer,
+                "OVERLAY": perimeter_layer,
+                "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            })
+            clipped_layer = clip_result["OUTPUT"]
+
+            # Attrs here are safe: every part in this attr_key group truly shares them.
+            attrs = group_data["attrs"]
+            for feat in clipped_layer.getFeatures():
+                geom = feat.geometry()
+                parts = geom.asGeometryCollection() if geom.isMultipart() else [geom]
+                for part in parts:
+                    new_feat = QgsFeature(target_layer.fields())
+                    new_feat.setGeometry(part)
+                    for col, val in attrs.items():
+                        if col in target_fields:
+                            new_feat[col] = val
+                    all_new_features.append(new_feat)
+
+        with edit(target_layer):
+            target_layer.deleteFeatures([f.id() for f in target_layer.getFeatures()])
+            target_layer.addFeatures(all_new_features)
+
+        copied += len(all_new_features)
+        print(f"  {target_name}: {len(all_new_features)} polygon(s) written")
+
+    print(f"\nDone! {copied} features written, {skipped} skipped.")
+
+
+def compute_matrix_number(kategorie, ik30=None, ik100=None, ik300=None, base_rp=None, kriterien=None):
+    """
+    Returns the final hazard matrix number for one source feature.
+    Recurrence processes (Hm/St/Rs): worst case across IK30/IK100/IK300 (IK1000 ignored).
+    Rp: base intensity (1/2/3) shifted by reactivation modifier (Kriterien code).
+    """
+    if kategorie == "Rp":
+        if base_rp is None:
+            return None
+        # Kriterien: 0=keine, 1=D, 2=R, 3=DD, 4=RR, 5=T
+        shift = {0: 0, 1: 1, 2: 1, 3: 2, 4: 2, 5: -1}.get(kriterien, 0)
+        return max(1, min(3, base_rp + shift))
+
+    MATRIX = {
+        (3, 30): 9, (3, 100): 8, (3, 300): 7,
+        (2, 30): 6, (2, 100): 5, (2, 300): 4,
+        (1, 30): 3, (1, 100): 2, (1, 300): 1,
+    }
+    candidates = []
+    for ik_val, rec in [(ik30, 30), (ik100, 100), (ik300, 300)]:
+        if ik_val is not None:
+            candidates.append(MATRIX[(ik_val, rec)])
+    return max(candidates) if candidates else None
+
+
+def resolve_overlaps(features):
+    """
+    features: list of (QgsGeometry, matrix_number) for ONE process.
+    Where two input polygons overlap, the higher matrix_number wins the overlap area;
+    the lower one keeps only whatever isn't covered by a higher-numbered polygon.
+    Returns a flat list of (geometry, matrix_number) with no overlaps remaining.
+    """
+    sorted_feats = sorted(features, key=lambda x: x[1], reverse=True)
+
+    result = []
+    covered = None  # union of all higher-priority geometries processed so far
+
+    for geom, num in sorted_feats:
+        remaining = geom.difference(covered) if covered is not None and not covered.isEmpty() else QgsGeometry(geom)
+        if not remaining.isEmpty() and remaining.area() > 0:
+            result.append((remaining, num))
+        covered = geom if covered is None else covered.combine(geom)
+
+    return result
+
+
+def generate_gefahrenkarte(
+        SOURCE_LAYER_NAME,
+        KATEGORIE_COL,
+        PROCESSES=None,
+        TARGET_LAYER_GROUP="GK",
+        PQ_ID_COL="pq_id",
+        MATRIX_FIELD="matrix_nr",
+        SMOOTH=True,
+        SMOOTH_ITERATIONS=1,
+        SMOOTH_OFFSET=0.2,
+        SMOOTH_MAX_ANGLE=180,
+        DEBUG=False
+    ):
+    today = date.today().isoformat()
+
+    source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
+    if not source_layers:
+        raise Exception(f"Source layer '{SOURCE_LAYER_NAME}' not found.")
+    source_layer = source_layers[0]
+
+    if DEBUG:
+        print(f"=== DEBUG: Source layer '{SOURCE_LAYER_NAME}' ===")
+        print(f"  Feature count: {source_layer.featureCount()}")
+        print(f"  PROCESSES filter: {PROCESSES}")
+
+    root = QgsProject.instance().layerTreeRoot()
+    group = root.findGroup(TARGET_LAYER_GROUP)
+    if not group:
+        group = root.insertGroup(0, TARGET_LAYER_GROUP)
+        print(f"  Group '{TARGET_LAYER_GROUP}' not found — created new group.")
+
+    RECURRENCE_KATS = {"Hm", "St", "Rs"}
+
+    from collections import defaultdict
+    buckets = defaultdict(list)  # kategorie -> list of (geometry, matrix_number)
+
+    skipped_null_kat = 0
+    skipped_not_in_processes = 0
+    skipped_nng = 0
+    skipped_no_matrix_num = 0
+    read_count = 0
+
+    for feature in source_layer.getFeatures():
+        kategorie = feature[KATEGORIE_COL]
+        if not kategorie or str(kategorie).strip() == "NULL":
+            skipped_null_kat += 1
+            continue
+        if PROCESSES is not None and kategorie not in PROCESSES:
+            skipped_not_in_processes += 1
+            continue
+        if kategorie == "nnG":
+            skipped_nng += 1
+            continue
+
+        geometry = feature.geometry()
+        if not geometry.isGeosValid():
+            geometry = geometry.makeValid()
+
+        if kategorie in RECURRENCE_KATS:
+            ik30  = read_int(feature, "IK30")
+            ik100 = read_int(feature, "IK100")
+            ik300 = read_int(feature, "IK300")
+            num = compute_matrix_number(kategorie, ik30=ik30, ik100=ik100, ik300=ik300)
+            if DEBUG and read_count < 10:
+                print(f"  [{kategorie}] fid={feature.id()} ik30={ik30} ik100={ik100} ik300={ik300} -> num={num}")
+        elif kategorie == "Rp":
+            base_rp = read_int(feature, "IK pRu")
+            try:
+                kriterien = int(feature["Kriterien"])
+            except (TypeError, ValueError):
+                kriterien = 0
+            num = compute_matrix_number(kategorie, base_rp=base_rp, kriterien=kriterien)
+            if DEBUG and read_count < 10:
+                print(f"  [{kategorie}] fid={feature.id()} base_rp={base_rp} kriterien={kriterien} -> num={num}")
+        else:
+            continue
+
+        read_count += 1
+
+        if num is None:
+            skipped_no_matrix_num += 1
+            continue
+
+        buckets[kategorie].append((geometry, num))
+
+    if DEBUG:
+        print("=== DEBUG: Skip counts ===")
+        print(f"  Null/empty Kategorie:     {skipped_null_kat}")
+        print(f"  Not in PROCESSES filter:  {skipped_not_in_processes}")
+        print(f"  nnG (excluded always):    {skipped_nng}")
+        print(f"  num=None (matrix lookup): {skipped_no_matrix_num}")
+        print("=== DEBUG: Buckets before overlap resolution ===")
+        for kategorie, feats in buckets.items():
+            nums = [n for _, n in feats]
+            print(f"  {kategorie}: {len(feats)} features, matrix numbers present: {sorted(set(nums))}")
+        if not buckets:
+            print("  !!! buckets is EMPTY — nothing will be written. Check filters above. !!!")
+
+    perimeter_layers = QgsProject.instance().mapLayersByName("Syn_Perimeter")
+    if not perimeter_layers:
+        raise Exception("Layer 'Syn_Perimeter' not found.")
+    perimeter_layer = perimeter_layers[0]
+
+    crs_wkt = source_layer.crs().toWkt()
+    written = 0
+
+    for kategorie, feats in buckets.items():
+        resolved = resolve_overlaps(feats)
+
+        if DEBUG:
+            print(f"=== DEBUG: '{kategorie}' after resolve_overlaps ===")
+            print(f"  Input features: {len(feats)} -> Resolved pieces: {len(resolved)}")
+            empty_count = sum(1 for g, n in resolved if g.isEmpty())
+            print(f"  Empty geometries among resolved: {empty_count}")
+
+        target_name = f"{kategorie}_gk"
+        fields = [
+            QgsField("pq_id", QVariant.String),
+            QgsField(MATRIX_FIELD, QVariant.Int),
+            QgsField("change_date", QVariant.String),
+        ]
+        target_layer = get_target_layer(group, target_name, fields=fields)
+        if not target_layer:
+            print(f"  Target layer '{target_name}' could not be created, skipping.")
+            continue
+
+        if DEBUG:
+            print(f"  Target layer '{target_name}' fields: {[f.name() for f in target_layer.fields()]}")
+
+        target_fields = [f.name() for f in target_layer.fields()]
+        new_features = []
+
         temp_layer = QgsVectorLayer(f"Polygon?crs={crs_wkt}", "tmp", "memory")
         temp_provider = temp_layer.dataProvider()
-        temp_provider.addAttributes([QgsField("dissolve_dummy", QVariant.Int)])
+        temp_provider.addAttributes([QgsField(MATRIX_FIELD, QVariant.Int)])
         temp_layer.updateFields()
 
         temp_features = []
-        for geom in bucket["features"]:
+        for geom, num in resolved:
             f = QgsFeature(temp_layer.fields())
             f.setGeometry(geom.convertToType(QgsWkbTypes.PolygonGeometry, False))
-            f["dissolve_dummy"] = 1
+            f[MATRIX_FIELD] = num
             temp_features.append(f)
         temp_provider.addFeatures(temp_features)
         temp_layer.updateExtents()
 
-       # Fix geometries
+        if DEBUG:
+            print(f"  temp_layer feature count after add: {temp_layer.featureCount()}")
+
         fix_result = processing.run("native:fixgeometries", {
-            "INPUT": temp_layer,
-            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            "INPUT": temp_layer, "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
         })
-
-        # Dissolve
         dissolve_result = processing.run("native:dissolve", {
-            "INPUT": fix_result["OUTPUT"],
-            "FIELD": [],
+            "INPUT": fix_result["OUTPUT"], "FIELD": [MATRIX_FIELD],
             "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
         })
-
-        # Singlepart
         singlepart_result = processing.run("native:multiparttosingleparts", {
-            "INPUT": dissolve_result["OUTPUT"],
-            "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
+            "INPUT": dissolve_result["OUTPUT"], "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
         })
 
-        # Clip to perimeter
+        if DEBUG:
+            print(f"  after fixgeometries: {fix_result['OUTPUT'].featureCount()} features")
+            print(f"  after dissolve:      {dissolve_result['OUTPUT'].featureCount()} features")
+            print(f"  after singleparts:   {singlepart_result['OUTPUT'].featureCount()} features")
+
+        if SMOOTH:
+            smooth_result = processing.run("native:smoothgeometry", {
+                "INPUT": singlepart_result["OUTPUT"],
+                "ITERATIONS": SMOOTH_ITERATIONS,
+                "OFFSET": SMOOTH_OFFSET,
+                "MAX_ANGLE": SMOOTH_MAX_ANGLE,
+                "OUTPUT": "memory:",
+            })
+            smoothed_layer = smooth_result["OUTPUT"]
+        else:
+            smoothed_layer = singlepart_result["OUTPUT"]
+
+        if DEBUG:
+            print(f"  after smooth (SMOOTH={SMOOTH}): {smoothed_layer.featureCount()} features")
+
         clip_result = processing.run("native:clip", {
-            "INPUT": singlepart_result["OUTPUT"],
-            "OVERLAY": perimeter_layer,
+            "INPUT": smoothed_layer, "OVERLAY": perimeter_layer,
             "OUTPUT": QgsProcessing.TEMPORARY_OUTPUT
         })
         clipped_layer = clip_result["OUTPUT"]
 
-        # Write to target layer
-        target_fields = [f.name() for f in target_layer.fields()]
-        repr_attrs = bucket["attrs_list"][0] if bucket["attrs_list"] else {}
+        if DEBUG:
+            print(f"  after clip to perimeter: {clipped_layer.featureCount()} features")
+            if clipped_layer.featureCount() == 0:
+                print(f"  !!! Clip produced 0 features — geometry may not overlap 'Syn_Perimeter'. !!!")
 
-        new_features = []
         for feat in clipped_layer.getFeatures():
             geom = feat.geometry()
-            # Convert multipolygon to single parts
-            if geom.isMultipart():
-                parts = geom.asGeometryCollection()
-            else:
-                parts = [geom]
-            
+            parts = geom.asGeometryCollection() if geom.isMultipart() else [geom]
             for part in parts:
                 new_feat = QgsFeature(target_layer.fields())
                 new_feat.setGeometry(part)
-                for col, val in repr_attrs.items():
-                    if col in target_fields:
-                        new_feat[col] = val
+                if MATRIX_FIELD in target_fields:
+                    new_feat[MATRIX_FIELD] = feat[MATRIX_FIELD]
+                if "change_date" in target_fields:
+                    new_feat["change_date"] = today
                 new_features.append(new_feat)
+
+        if DEBUG:
+            print(f"  new_features built: {len(new_features)}")
+            if new_features:
+                sample = new_features[0]
+                print(f"  sample feature attrs: {dict(zip(target_fields, sample.attributes()))}")
 
         with edit(target_layer):
             target_layer.deleteFeatures([f.id() for f in target_layer.getFeatures()])
             target_layer.addFeatures(new_features)
 
-        copied += len(new_features)
+        written += len(new_features)
         print(f"  {target_name}: {len(new_features)} polygon(s) written")
 
-    print(f"\nDone! {copied} features written, {skipped} skipped.")
+    print(f"\nDone! {written} features written.")
 
 
 def set_visible_layers(visible_layers):
@@ -1125,7 +1412,7 @@ def set_kdp_style(
         field_name = None,
         svg_folder = None,
         marker_size = 4.5,
-        line_width = .5,
+        line_width = .25,
         marker_offset = None,
         marker_int = None,
         opacity = 0.5,
@@ -1197,6 +1484,9 @@ def set_kdp_style(
             marker_line.setOffset(marker_offset)
             marker_line.setOffsetUnit(QgsUnitTypes.RenderMillimeters)
 
+            marker_line.setOffsetAlongLine(marker_int / 2)
+            marker_line.setOffsetAlongLineUnit(QgsUnitTypes.RenderMillimeters)
+
             symbol = QgsLineSymbol()
             symbol.changeSymbolLayer(0, line_layer)
             symbol.appendSymbolLayer(marker_line)
@@ -1240,12 +1530,13 @@ def set_ik_style(layer, field_name="int", opacity=0.5):
       1 - yellow
       2 - blue  
       3 - red
+    Never draws an edge/border, regardless of intensity.
     """
     INTENSITY_STYLES = {
-        0: {"fill": None,             "edge": None},
-        1: {"fill": "#49c2f1",      "edge": "#49c2f1"},
-        2: {"fill": "#f3e730",      "edge": "#f3e730"},
-        3: {"fill": "#e83b3a",      "edge": "#e83b3a"},
+        0: {"fill": None},
+        1: {"fill": "#c0ffc0"},
+        2: {"fill": "#56ff00"},
+        3: {"fill": "#2cc000"},
     }
 
     rules = QgsRuleBasedRenderer.Rule(None)
@@ -1256,17 +1547,71 @@ def set_ik_style(layer, field_name="int", opacity=0.5):
         if style["fill"] is None:
             # Fully transparent, no border
             sym.symbolLayer(0).setBrushStyle(Qt.NoBrush)
-            sym.symbolLayer(0).setStrokeStyle(Qt.NoPen)
         else:
             sym.symbolLayer(0).setColor(QColor(style["fill"]))
-            sym.symbolLayer(0).setStrokeColor(QColor(style["fill"]))
-            sym.symbolLayer(0).setStrokeWidth(0.5)
             sym.setOpacity(opacity)
+
+        # No edge in either case
+        sym.symbolLayer(0).setStrokeStyle(Qt.NoPen)
 
         rule = QgsRuleBasedRenderer.Rule(sym)
         rule.setFilterExpression(f'"{field_name}" = {intensity}')
         rule.setLabel(str(intensity))
         rules.appendChild(rule)
+
+    renderer = QgsRuleBasedRenderer(rules)
+    layer.setRenderer(renderer)
+    layer.triggerRepaint()
+
+
+def set_gk_style(layer, field_name="matrix_nr", kategorie=None, opacity=0.5):
+    """
+    Colours polygons by final hazard matrix number:
+      Recurrence processes (Hm/St/Rs), 1-9 scale:
+        1-3 = gelb (geringe Gefährdung)
+        4-6 = blau (mittlere Gefährdung)
+        7-9 = rot  (erhebliche Gefährdung)
+      Rp, 1-3 scale:
+        1 = gelb, 2 = blau, 3 = rot
+    """
+    # Full 9-step scale: 3 shades per colour band, darkest = most severe within its band
+    GK_STYLES_9 = {
+        1: "#ede417", 2: "#7ecef1", 3: "#7ecef1",
+        4: "#7ecef1", 5: "#7ecef1", 6: "#e41d1c",
+        7: "#e41d1c", 8: "#e41d1c", 9: "#e41d1c",
+    }
+
+    # Rp uses only the three base colours, one per severity level
+    GK_STYLES_3 = {
+        1: "#ede417",  # gelb
+        2: "#7ecef1",  # blau
+        3: "#e41d1c",  # rot
+    }
+
+    styles = GK_STYLES_3 if kategorie == "Rp" else GK_STYLES_9
+
+    rules = QgsRuleBasedRenderer.Rule(None)
+
+    for value, color_hex in styles.items():
+        sym = QgsFillSymbol.createSimple({})
+        sym.symbolLayer(0).setColor(QColor(color_hex))
+        sym.symbolLayer(0).setStrokeColor(QColor(color_hex))
+        sym.symbolLayer(0).setStrokeWidth(0.5)
+        sym.setOpacity(opacity)
+
+        rule = QgsRuleBasedRenderer.Rule(sym)
+        rule.setFilterExpression(f'"{field_name}" = {value}')
+        rule.setLabel(str(value))
+        rules.appendChild(rule)
+
+    # Catch-all for anything outside the expected range (e.g. NULL), fully transparent
+    else_sym = QgsFillSymbol.createSimple({})
+    else_sym.symbolLayer(0).setBrushStyle(Qt.NoBrush)
+    else_sym.symbolLayer(0).setStrokeStyle(Qt.NoPen)
+    else_rule = QgsRuleBasedRenderer.Rule(else_sym)
+    else_rule.setFilterExpression("ELSE")
+    else_rule.setLabel("kein Wert")
+    rules.appendChild(else_rule)
 
     renderer = QgsRuleBasedRenderer(rules)
     layer.setRenderer(renderer)
