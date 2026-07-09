@@ -360,7 +360,7 @@ def create_layout(
     legend.adjustSizeToText()
     text_size = legend.sizeWithUnits()
     text_width_mm = text_size.width() + 2.0    # buffer against word-wrap on the longest line
-    text_height_mm = text_size.height() + .5  # buffer against bottom-line clipping
+    text_height_mm = text_size.height() + .25  # buffer against bottom-line clipping
 
     top_padding_mm = 2.5
     bottom_padding_mm = 2.5

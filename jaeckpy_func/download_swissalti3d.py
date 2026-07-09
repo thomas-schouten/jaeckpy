@@ -23,28 +23,85 @@ import subprocess
 import requests
 import geopandas as gpd
 from osgeo_utils import gdal_merge
-from tqdm import tdqm
+from tqdm import tqdm
 
 # %%
 # ----------------------------------------------------------------------
 # 1. CONFIGURATION
 # ----------------------------------------------------------------------
 
-MASK_SHAPEFILE = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\260036 Revison GK rechtes Zürichseeufer\G_GIS\1_Grundlagen\Peri_ZSR.shp"          # <-- set this to the actual path of your shapefile
-LOCAL_TILE_DIR = r"C:\temp\swissalti3d_tiles"
-MOSAIC_OUTPUT = os.path.join(LOCAL_TILE_DIR, "mosaic.tif")
-FINAL_OUTPUT = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\260036 Revison GK rechtes Zürichseeufer\G_GIS\4_Raster\DTM_swissALTI3D_ZSR.tif"
+# Set the system to either "jaeckli" or "mac" depending on where the script is run
+SYSTEM = "mac"
+
+# Set the project to Greifensee or ZSR
+PROJECT = "ZSR"
+
+# "suffix" is the filename suffix used for the swissALTI3D-derived
+# rasters for this project (DTM_swissALTI3D_<suffix>.tif, and later
+# DTM_swissALTI3D_<suffix>_slope.tif / _aspect.tif once those are
+# derived) -- keep this in sync with the same field in the Hangmuren
+# script's PROJECT_DIRS.
+PROJECT_DIRS = {
+    "Greifensee": {
+        "name": "241023 Revision GK Greifensee",
+        "mask_shapefile": "Untersuchungsperimeter/Syn_Perimeter.shp",
+        "suffix": "Greifensee"},
+    "ZSR": {
+        "name": "260036 Revison GK rechtes Zürichseeufer",
+        "mask_shapefile": "Untersuchungsperimeter/Peri_ZSR.shp",
+        "suffix": "ZSR"}
+}
+
+_suffix = PROJECT_DIRS[PROJECT]["suffix"]
+
+# Set paths for directories on Jaeckli system or personal Mac system
+# Jaeckli
+JAECKLI_DIR = rf"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\{PROJECT_DIRS[PROJECT]["name"]}"
+JAECKLI_LOCAL_TILE_DIR = r"C:\temp\swissalti3d_tiles"
+
+# Mac
+MAC_DIR = rf"/Users/thomas/Documents/_Jaeckli/{PROJECT_DIRS[PROJECT]["name"]}"
+
+# Make dictionary to switch between Jaeckli and Mac paths
+PATHS = {
+    "jaeckli": {
+        "LOCAL_TILE_DIR": JAECKLI_LOCAL_TILE_DIR,
+        "MASK_SHAPEFILE": os.path.join(JAECKLI_DIR, "G_GIS", "3_", "mask_polygon.shp"),
+        "MOSAIC_OUTPUT": os.path.join(JAECKLI_LOCAL_TILE_DIR, "mosaic.tif"),
+        "FINAL_OUTPUT": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}.tif")
+    },
+    "mac": {
+        "LOCAL_TILE_DIR": os.path.join(MAC_DIR, "swissalti3d_tiles"),
+        "MASK_SHAPEFILE": os.path.join(MAC_DIR, PROJECT_DIRS[PROJECT]["mask_shapefile"]),
+        "MOSAIC_OUTPUT": os.path.join(MAC_DIR, "mosaic", "mosaic.tif"),
+        "FINAL_OUTPUT": os.path.join(MAC_DIR, "DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}.tif"),
+    },
+}
 
 GDAL_MERGE_CMD = "gdal_merge.py"   # adjust to full path if not on PATH, e.g. r"C:\OSGeo4W\bin\gdal_merge.py"
 GDALWARP_CMD = "gdalwarp"          # adjust to full path if not on PATH, e.g. r"C:\OSGeo4W\bin\gdalwarp.exe"
+
+print("Using system:", SYSTEM)
+print("Project:", PROJECT)
+print("Mask shapefile:", PATHS[SYSTEM]["MASK_SHAPEFILE"])
+print("Local tile directory:", PATHS[SYSTEM]["LOCAL_TILE_DIR"])
+print("Mosaic output:", PATHS[SYSTEM]["MOSAIC_OUTPUT"])
+print("Final output:", PATHS[SYSTEM]["FINAL_OUTPUT"])
 
 # %%
 # ----------------------------------------------------------------------
 # 2. Read the mask shapefile and get its bounding box in WGS84
 # ----------------------------------------------------------------------
 
-print("Reading mask shapefile:", MASK_SHAPEFILE)
-mask_gdf = gpd.read_file(MASK_SHAPEFILE)
+# Read mask shapefile
+print("Reading mask shapefile:", PATHS[SYSTEM]["MASK_SHAPEFILE"])
+mask_gdf = gpd.read_file(PATHS[SYSTEM]["MASK_SHAPEFILE"])
+
+# Buffer shapefile by 50 meters to ensure coverage of tiles that may only partially intersect the mask
+print("Buffering mask polygon by 50 meters to ensure coverage of intersecting tiles...")
+mask_gdf = mask_gdf.buffer(50)
+
+# Print some information about the mask
 print("Mask CRS:", mask_gdf.crs)
 print("Mask feature count:", len(mask_gdf))
 
@@ -54,15 +111,16 @@ minx, miny, maxx, maxy = mask_wgs84.total_bounds
 bbox_str = f"{minx},{miny},{maxx},{maxy}"
 print("Mask bbox in WGS84:", bbox_str)
 
+# Get the EPSG code of the mask CRS for later use (e.g., in gdalwarp)
 mask_crs_epsg = mask_gdf.crs.to_epsg()
 print("Mask CRS EPSG code:", mask_crs_epsg)
 
+# %%
 # ----------------------------------------------------------------------
 # 3. Query the STAC API for swissalti3d tiles intersecting the bbox
 #    (follows pagination via the "next" link to get all results)
 # ----------------------------------------------------------------------
 
-# %%
 stac_url = (
     "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d/items"
     f"?bbox={bbox_str}&limit=100"
@@ -112,12 +170,12 @@ if not download_urls:
 # 5. Download each tile
 # ----------------------------------------------------------------------
 
-os.makedirs(LOCAL_TILE_DIR, exist_ok=True)
+os.makedirs(PATHS[SYSTEM]["LOCAL_TILE_DIR"], exist_ok=True)
 local_files = []
 
 for url in tqdm(download_urls, desc="Downloading tiles"):
     filename = os.path.basename(url)
-    local_path = os.path.join(LOCAL_TILE_DIR, filename)
+    local_path = os.path.join(PATHS[SYSTEM]["LOCAL_TILE_DIR"], filename)
     if not os.path.exists(local_path):
         # print("Downloading:", filename)
         r = requests.get(url, stream=True)
@@ -129,47 +187,49 @@ for url in tqdm(download_urls, desc="Downloading tiles"):
         # print("Already downloaded:", filename)
     local_files.append(local_path)
 
-print("Downloaded", len(local_files), "tiles to", LOCAL_TILE_DIR)
+print("Downloaded", len(local_files), "tiles to", PATHS[SYSTEM]["LOCAL_TILE_DIR"])
 
 # ----------------------------------------------------------------------
 # 6. Mosaic the tiles using gdal_merge.py
 # ----------------------------------------------------------------------
 
 print("Merging tiles...")
-if os.path.exists(MOSAIC_OUTPUT):
-    os.remove(MOSAIC_OUTPUT)
+if os.path.exists(PATHS[SYSTEM]["MOSAIC_OUTPUT"]):
+    os.remove(PATHS[SYSTEM]["MOSAIC_OUTPUT"])
+
+os.makedirs(os.path.dirname(PATHS[SYSTEM]["MOSAIC_OUTPUT"]), exist_ok=True)
 
 merge_args = [
-    "", "-o", MOSAIC_OUTPUT,
+    "", "-o", PATHS[SYSTEM]["MOSAIC_OUTPUT"],
     "-ot", "Float32",
 ] + local_files
 
 gdal_merge.main(merge_args)
 
-print("Mosaic exists:", os.path.exists(MOSAIC_OUTPUT))
+print("Mosaic exists:", os.path.exists(PATHS[SYSTEM]["MOSAIC_OUTPUT"]))
 
 # ----------------------------------------------------------------------
 # 7. Clip the mosaic to the mask shapefile using gdalwarp (OPTIONAL)
 # ----------------------------------------------------------------------
 
-os.makedirs(os.path.dirname(FINAL_OUTPUT), exist_ok=True)
+os.makedirs(os.path.dirname(PATHS[SYSTEM]["FINAL_OUTPUT"]), exist_ok=True)
 
 warp_cmd = [
     GDALWARP_CMD,
     "-of", "GTiff",
-    "-cutline", MASK_SHAPEFILE,
+    "-cutline", PATHS[SYSTEM]["MASK_SHAPEFILE"],
     "-crop_to_cutline",
     "-dstnodata", "nan",
     "-ot", "Float32",
     "-overwrite",
-    MOSAIC_OUTPUT,
-    FINAL_OUTPUT,
+    PATHS[SYSTEM]["MOSAIC_OUTPUT"],
+    PATHS[SYSTEM]["FINAL_OUTPUT"],
 ]
 
 print("Running clip command:", " ".join(warp_cmd))
 subprocess.run(warp_cmd, check=True)
 
-print("Final output:", FINAL_OUTPUT)
-print("Exists:", os.path.exists(FINAL_OUTPUT))
+print("Final output:", PATHS[SYSTEM]["FINAL_OUTPUT"])
+print("Exists:", os.path.exists(PATHS[SYSTEM]["FINAL_OUTPUT"]))
 
 # %%
