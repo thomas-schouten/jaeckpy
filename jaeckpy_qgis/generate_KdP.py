@@ -30,7 +30,7 @@ COLOUR_COL        = "KdP colour"    #
 MAP_SHEETS        = "Kartenblaetter"    # Layer mit Kartenblätter
 
 # Output path
-output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\3 Untersuchungen\Feldkartierung\KdP_test"
+output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\3 Untersuchungen\KdP_20260907"
 
 # Get layer with map sheets
 rectangles = functions.get_rectangles("Kartenblaetter")
@@ -74,7 +74,7 @@ for layer_name in ["Point", "Line", "Polygon"]:
 
 # --- Generate maps ---
 # Subselect map sheets, if needed
-select_rectangle = ["Bäretswil/Wetzikon"]   # Name von gewünschte Kartenblatt eingeben, wenn Liste leer bleibt werden alle Kartenblätter generiert.
+select_rectangle = ["Bäretswil/Wetzikon", "Bäretswil Nord"]   # Name von gewünschte Kartenblatt eingeben, wenn Liste leer bleibt werden alle Kartenblätter generiert.
 
 # Loop through rectangles and make a map for each
 for rectangle in rectangles:
@@ -86,7 +86,7 @@ for rectangle in rectangles:
     # Make map
     map = functions.make_map(
         rectangle_name = rectangle,
-        rectangle_type = "Karte der Phänomene",
+        type = "KdP",
         layer_name = "Kartenblaetter",
         title = "Karte der Phänomene",
         scale = 1e4,

@@ -37,17 +37,46 @@
 NOTE ON TERRACE-LIKE STEPS IN THE DEM: some steep slopes contain small
 flat terrace treads that break the slope-threshold mask into disjoint
 strips with small downslope gaps between them, even though physically
-it's one continuous slope. This is fixed with the SAME directional-walk
-idea used for the Auslaufstreifen, applied to the raw steep mask before
-anything else happens: from every steep pixel whose immediate downslope
-neighbour is NOT steep, walk downslope (never uphill) up to
-BRIDGE_SEARCH_DISTANCE_M; if a steep pixel is reached again within that
-distance, every pixel crossed in between gets added to the steep mask
-as a "bridge", reconnecting the two patches into one before they're
-ever polygonized. This has to happen before the area/elevation filters
--- otherwise a terrace could chop one real slope into several patches
-that are each individually too small to survive MIN_POLYGON_AREA_M2,
-and they'd be discarded before ever getting reconnected.
+it's one continuous slope. Two independent mechanisms address this, and
+either or both can be used:
+
+  (a) RESOLUTION-DRIVEN MERGING (see RESAMPLE_TO_TARGET_RES below).
+      Slope and aspect are NOT resampled directly from the native slope/
+      aspect rasters. Instead, only the DTM is resampled to
+      TARGET_RESOLUTION_M, and slope/aspect are RECOMPUTED from that
+      coarsened DTM (gdal.DEMProcessing). This means a terrace's steep
+      riser + flat tread get folded into a single coarse elevation
+      surface FIRST, and slope is derived from the net rise/run across
+      that coarse cell -- so a terrace that is cumulatively steep across
+      its own footprint reads as one steep coarse cell, rather than
+      surviving as disconnected slivers that are each individually too
+      small/flat to pass the MIN_POLYGON_AREA_M2 / MIN_ELEV_DIFF_M
+      filters. This is deliberate dilution, not a side effect to correct
+      for: the goal is exactly to lose irrelevant fine detail while
+      keeping terraces whose CUMULATIVE slope exceeds the threshold.
+
+  (b) DIRECTIONAL BRIDGING (see ENABLE_BRIDGING / BRIDGE_SEARCH_DISTANCE_M
+      below). From every steep pixel whose immediate downslope neighbour
+      is NOT steep, walk downslope (never uphill) up to
+      BRIDGE_SEARCH_DISTANCE_M; if a steep pixel is reached again within
+      that distance, every pixel crossed in between gets added to the
+      steep mask as a "bridge", reconnecting the two patches into one
+      before they're ever polygonized. This still matters for terraces
+      whose flat tread is itself wider than a coarse pixel (resolution-
+      driven merging alone wouldn't help there), or for very fine-grained
+      QA/control over reconnection independent of chosen resolution.
+
+  Because (a) now does a large share of the reconnection work that (b)
+  used to do alone, ENABLE_BRIDGING is exposed as an explicit on/off
+  switch so the two mechanisms can be A/B tested against each other
+  (e.g. run once with bridging on, once with it off, and compare
+  polygon counts/areas) before deciding whether (b) is still needed on
+  top of (a), or can be simplified/retired.
+
+This has to happen before the area/elevation filters -- otherwise a
+terrace could chop one real slope into several patches that are each
+individually too small to survive MIN_POLYGON_AREA_M2, and they'd be
+discarded before ever getting reconnected.
 
 This is implemented with NumPy array operations (vectorized across all
 mask pixels at each step) rather than per-pixel Python loops, to keep
@@ -64,14 +93,13 @@ Two independent changes were made to fix a MemoryError on large rasters:
 A) RESAMPLE TO A COARSER RESOLUTION UP FRONT (default 1.0 m).
    Going from 0.5 m to 1.0 m pixels quarters the pixel count of every
    tile, and therefore quarters the memory used by every array built
-   from it, everywhere downstream. Slope and elevation are resampled
-   with bilinear interpolation; aspect is resampled with NEAREST
-   NEIGHBOUR, because aspect is a circular quantity (0 deg and 360 deg
-   are the same direction) and averaging it with bilinear/cubic would
-   produce wrong values near the 0/360 wrap-around. Set
-   RESAMPLE_TO_TARGET_RES = False below to disable this and use the
-   input rasters at native resolution (only do this if you have enough
-   RAM headroom and/or have shrunk TILE_ROWS accordingly).
+   from it, everywhere downstream. Only the DTM is resampled (bilinear);
+   slope and aspect are then RECOMPUTED from that resampled DTM (see
+   the terrace note above for why this is deliberate, not just a memory
+   optimization). Set RESAMPLE_TO_TARGET_RES = False below to disable
+   this and use the input rasters at native resolution (only do this if
+   you have enough RAM headroom and/or have shrunk TILE_ROWS
+   accordingly).
 
 B) REMOVED THE FULL-TILE INDEX ARRAYS THAT CAUSED THE MemoryError.
    The original "is my downslope neighbour steep?" check built several
@@ -150,7 +178,7 @@ ogr.UseExceptions()
 
 # Set the system to either "jaeckli" or "mac" depending on where the
 # script is run.
-SYSTEM = "mac"
+SYSTEM = "jaeckli"
 # Set the project to Greifensee or ZSR.
 PROJECT = "ZSR"
 
@@ -217,9 +245,9 @@ LOCAL_OUTPUT_VECTOR = os.path.join(LOCAL_SCRATCH_DIR, f"Hangmuren_{_suffix}.{OUT
 # of how GDAL writes them tile-by-tile, so they double as their own
 # checkpoints. The vector steps (B-H) each get a small GeoPackage
 # checkpoint here, in the order they're produced.
-RESAMPLED_SLOPE_TIF = os.path.join(LOCAL_SCRATCH_DIR, "resampled_slope.tif")
-RESAMPLED_ASPECT_TIF = os.path.join(LOCAL_SCRATCH_DIR, "resampled_aspect.tif")
 RESAMPLED_DTM_TIF = os.path.join(LOCAL_SCRATCH_DIR, "resampled_dtm.tif")
+RESAMPLED_SLOPE_TIF = os.path.join(LOCAL_SCRATCH_DIR, "resampled_slope.tif")     # RECOMPUTED from resampled DTM
+RESAMPLED_ASPECT_TIF = os.path.join(LOCAL_SCRATCH_DIR, "resampled_aspect.tif")  # RECOMPUTED from resampled DTM
 STEEP_MASK_TIF = os.path.join(LOCAL_SCRATCH_DIR, "steep_mask_raw.tif")                      # STEP A
 BRIDGE_LENGTH_TIF = os.path.join(LOCAL_SCRATCH_DIR, "steep_bridge_length_m.tif")            # STEP A (diagnostic only)
 CKPT_B_RAW_STEEP = os.path.join(LOCAL_SCRATCH_DIR, "checkpoint_B_raw_steep.gpkg")           # STEP B
@@ -235,30 +263,46 @@ CKPT_H_FINAL_STRIP = os.path.join(LOCAL_SCRATCH_DIR, "checkpoint_H_final_strip.g
 # any checkpoint files already sitting in LOCAL_SCRATCH_DIR.
 SKIP_EXISTING_STEPS = True
 
-# --- resample inputs to a coarser resolution before doing anything
-#     else, purely to keep memory tractable. See module docstring
-#     section (A) above. ---
+# --- resample the DTM to a coarser resolution before doing anything
+#     else, THEN recompute slope/aspect from that coarsened DTM (rather
+#     than resampling the native slope/aspect rasters directly). See the
+#     "NOTE ON TERRACE-LIKE STEPS" section in the module docstring for
+#     why this is deliberate: it merges terrace risers+treads into one
+#     cumulative slope value per coarse cell instead of just averaging
+#     already-computed per-pixel slope values, and it also keeps memory
+#     use tractable on large rasters. Set RESAMPLE_TO_TARGET_RES = False
+#     to use the native-resolution slope/aspect/DTM files as-is instead.
 RESAMPLE_TO_TARGET_RES = True
-TARGET_RESOLUTION_M = 1.0
+TARGET_RESOLUTION_M = 2.0
 
 SLOPE_THRESHOLD_DEG = 25.0
 
 # --- bridge small downslope gaps in the RAW steep mask caused by terrace-
 #     like flat treads interrupting an otherwise continuous slope. Applied
-#     BEFORE polygonizing/filtering (see module docstring for why). ---
+#     BEFORE polygonizing/filtering (see module docstring for why).
 #
-# BRIDGE_SEARCH_DISTANCE_M is the actual max distance searched. Because the
-# walk either succeeds within its step budget or it doesn't, a search at
-# a larger distance is always a strict superset of the same search at a
-# smaller distance -- every gap a 5m search would close, a 10m search
-# also closes, plus whatever additionally needs the extra reach. So
-# rather than running two fixed distances and unioning them (which would
-# just reproduce the larger one), this runs ONE search at
-# BRIDGE_SEARCH_DISTANCE_M and, per bridge, records how far it actually
-# had to reach -- see BRIDGE_LENGTH_TIF above. That gives you the
-# per-slope "cumulative" result you want without hand-picking one
-# distance for the whole raster, plus an auditable record of which
-# specific connections relied on a short vs. a long reach.
+#     ENABLE_BRIDGING is an explicit on/off switch so this mechanism can
+#     be A/B tested against the resolution-driven merging described
+#     above (run once with it on, once with it off, compare polygon
+#     counts/areas) -- since coarsening the DTM before recomputing slope
+#     already does a lot of the same reconnection work. Set to False to
+#     skip the directional bridging walk entirely (cheaper + simpler
+#     mask -- just the plain thresholded steep mask, no gap-filling). ---
+ENABLE_BRIDGING = False
+#
+# BRIDGE_SEARCH_DISTANCE_M is the actual max distance searched (only used
+# when ENABLE_BRIDGING is True). Because the walk either succeeds within
+# its step budget or it doesn't, a search at a larger distance is always
+# a strict superset of the same search at a smaller distance -- every gap
+# a 5m search would close, a 10m search also closes, plus whatever
+# additionally needs the extra reach. So rather than running two fixed
+# distances and unioning them (which would just reproduce the larger
+# one), this runs ONE search at BRIDGE_SEARCH_DISTANCE_M and, per bridge,
+# records how far it actually had to reach -- see BRIDGE_LENGTH_TIF
+# above. That gives you the per-slope "cumulative" result you want
+# without hand-picking one distance for the whole raster, plus an
+# auditable record of which specific connections relied on a short vs.
+# a long reach.
 BRIDGE_SEARCH_DISTANCE_M = 6.0
 # purely a QA/visualization threshold below -- doesn't change which
 # pixels get bridged, only how you'd choose to colour/inspect them
@@ -296,7 +340,7 @@ for var in [
     "SYSTEM", "PROJECT", "SLOPE_FILE", "ASPECT_FILE", "ELEVATION_FILE",
     "OUTPUT_VECTOR", "LOCAL_SCRATCH_DIR", "SKIP_EXISTING_STEPS",
     "RESAMPLE_TO_TARGET_RES", "TARGET_RESOLUTION_M", "SLOPE_THRESHOLD_DEG",
-    "BRIDGE_SEARCH_DISTANCE_M", "BRIDGE_CONFIDENT_DISTANCE_M",
+    "ENABLE_BRIDGING", "BRIDGE_SEARCH_DISTANCE_M", "BRIDGE_CONFIDENT_DISTANCE_M",
     "MIN_POLYGON_AREA_M2", "MIN_ELEV_DIFF_M", "GAP_CLOSE_DISTANCE_M",
     "STRIP_LENGTH_RATIO", "MAX_STRIP_DISTANCE_M", "TILE_ROWS",
 ]:
@@ -304,10 +348,13 @@ for var in [
 
 # %%
 # ----------------------------------------------------------------------
-# 2. Resample inputs (optional) and open rasters (metadata only — no
-#    full ReadAsArray yet). This step is itself skippable: if the
-#    resampled .tif files already exist and SKIP_EXISTING_STEPS is True,
-#    they're opened as-is instead of being rebuilt.
+# 2. Resample the DTM (optional) and, if resampled, RECOMPUTE slope and
+#    aspect from that resampled DTM -- rather than resampling the native
+#    slope/aspect rasters directly. See the module docstring's "NOTE ON
+#    TERRACE-LIKE STEPS" section for why. This step is itself skippable:
+#    if the resampled/recomputed .tif files already exist and
+#    SKIP_EXISTING_STEPS is True, they're opened as-is instead of being
+#    rebuilt.
 # ----------------------------------------------------------------------
 
 os.makedirs(LOCAL_SCRATCH_DIR, exist_ok=True)
@@ -333,19 +380,37 @@ def resample_raster(src_path, out_path, resample_alg, target_res_m):
     return ds
 
 
+def derive_from_dtm(dtm_path, out_path, processing, computeEdges=True):
+    """Run gdal.DEMProcessing (e.g. 'slope' or 'aspect') on dtm_path,
+    writing the result to out_path. Returns the opened output dataset."""
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    ds = gdal.DEMProcessing(out_path, dtm_path, processing, computeEdges=computeEdges)
+    if ds is None:
+        raise RuntimeError(f"gdal.DEMProcessing('{processing}') failed for {dtm_path} -> {out_path}")
+    return ds
+
+
 if RESAMPLE_TO_TARGET_RES:
     if SKIP_EXISTING_STEPS and all(os.path.exists(p) for p in
-                                    (RESAMPLED_SLOPE_TIF, RESAMPLED_ASPECT_TIF, RESAMPLED_DTM_TIF)):
-        print("Resampled rasters already exist -- opening them as-is (skipping resample).")
+                                    (RESAMPLED_DTM_TIF, RESAMPLED_SLOPE_TIF, RESAMPLED_ASPECT_TIF)):
+        print("Resampled DTM + recomputed slope/aspect already exist -- opening them as-is.")
+        dtm_ds = gdal.Open(RESAMPLED_DTM_TIF)
         slope_ds = gdal.Open(RESAMPLED_SLOPE_TIF)
         aspect_ds = gdal.Open(RESAMPLED_ASPECT_TIF)
-        dtm_ds = gdal.Open(RESAMPLED_DTM_TIF)
     else:
-        print(f"Resampling inputs to {TARGET_RESOLUTION_M} m (slope/DTM: bilinear, "
-              f"aspect: nearest-neighbour, since aspect is circular)...")
-        slope_ds = resample_raster(SLOPE_FILE, RESAMPLED_SLOPE_TIF, gdal.GRA_Bilinear, TARGET_RESOLUTION_M)
-        aspect_ds = resample_raster(ASPECT_FILE, RESAMPLED_ASPECT_TIF, gdal.GRA_NearestNeighbour, TARGET_RESOLUTION_M)
+        print(f"Resampling DTM to {TARGET_RESOLUTION_M} m (bilinear)...")
         dtm_ds = resample_raster(ELEVATION_FILE, RESAMPLED_DTM_TIF, gdal.GRA_Bilinear, TARGET_RESOLUTION_M)
+
+        print(f"  Recomputing slope from the {TARGET_RESOLUTION_M} m DTM "
+              f"(this is what folds terrace risers+treads into one cumulative "
+              f"slope value per coarse cell -- see module docstring)...")
+        slope_ds = derive_from_dtm(RESAMPLED_DTM_TIF, RESAMPLED_SLOPE_TIF, "slope")
+
+        print(f"  Recomputing aspect from the {TARGET_RESOLUTION_M} m DTM "
+              f"(kept consistent with the recomputed slope, rather than "
+              f"nearest-neighbour-resampling the native aspect raster)...")
+        aspect_ds = derive_from_dtm(RESAMPLED_DTM_TIF, RESAMPLED_ASPECT_TIF, "aspect")
 else:
     slope_ds = gdal.Open(SLOPE_FILE)
     aspect_ds = gdal.Open(ASPECT_FILE)
@@ -522,19 +587,23 @@ def neighbour_in_own_direction(value_mask, direction_indices):
 
 # %%
 # ----------------------------------------------------------------------
-# 5. STEP A — build the steep mask (slope > threshold), then bridge
-#    small downslope gaps caused by terrace-like flat treads, tile by
-#    tile. This must happen BEFORE polygonizing/filtering (see module
-#    docstring). Checkpoint: STEEP_MASK_TIF (+ BRIDGE_LENGTH_TIF).
+# 5. STEP A — build the steep mask (slope > threshold), then (if
+#    ENABLE_BRIDGING) bridge small downslope gaps caused by terrace-like
+#    flat treads, tile by tile. This must happen BEFORE
+#    polygonizing/filtering (see module docstring). Checkpoint:
+#    STEEP_MASK_TIF (+ BRIDGE_LENGTH_TIF).
 # ----------------------------------------------------------------------
 
 tile_starts = list(range(0, y_size, TILE_ROWS))
 
 
 def build_bridged_steep_mask(bridge_distance_m, output_tif_path, desc="", length_tif_path=None):
-    """Threshold the slope raster and bridge small downslope gaps (e.g.
-    terrace treads) up to bridge_distance_m, tile by tile. Writes the
-    resulting (steep OR bridge) mask to output_tif_path.
+    """Threshold the slope raster and, if bridge_distance_m > 0, bridge
+    small downslope gaps (e.g. terrace treads) up to bridge_distance_m,
+    tile by tile. Writes the resulting (steep OR bridge) mask to
+    output_tif_path. Passing bridge_distance_m=0 (e.g. when
+    ENABLE_BRIDGING is False) skips all bridging work and just writes
+    the plain thresholded mask.
 
     If length_tif_path is given, also writes a Float32 raster (0 where
     there's no bridge) recording, for every bridge pixel, the total
@@ -547,9 +616,13 @@ def build_bridged_steep_mask(bridge_distance_m, output_tif_path, desc="", length
 
     Returns (total_steep_pixels, total_bridge_pixels)."""
     bridge_max_steps = int(np.ceil(bridge_distance_m / avg_pixel_size)) if bridge_distance_m > 0 else 0
-    bridge_margin = bridge_max_steps + 1
-    print(f"  [{desc}] bridge distance = {bridge_distance_m} m -> "
-          f"{bridge_max_steps} steps, margin = {bridge_margin} px")
+    if bridge_max_steps > 0:
+        bridge_margin = bridge_max_steps + 1
+        print(f"  [{desc}] bridge distance = {bridge_distance_m} m -> "
+              f"{bridge_max_steps} steps, margin = {bridge_margin} px")
+    else:
+        bridge_margin = 0
+        print(f"  [{desc}] bridging disabled -- plain thresholded mask only")
 
     mask_ds = create_mask_raster(output_tif_path, x_size, y_size, geotransform, projection)
     mask_band = mask_ds.GetRasterBand(1)
@@ -709,23 +782,30 @@ def build_bridged_steep_mask(bridge_distance_m, output_tif_path, desc="", length
 if step_done(STEEP_MASK_TIF, BRIDGE_LENGTH_TIF):
     print("STEP A: checkpoint (steep mask) already exists -- skipping bridging, reusing raster on disk.")
 else:
-    # --- single search at BRIDGE_SEARCH_DISTANCE_M. This mask already IS
-    #     the cumulative result: every gap closeable within
-    #     BRIDGE_CONFIDENT_DISTANCE_M is included, plus every gap that
-    #     additionally needed the longer reach -- see the note on
-    #     BRIDGE_SEARCH_DISTANCE_M above for why unioning two separate
-    #     fixed-distance runs wouldn't add anything beyond this. The
-    #     accompanying length raster is what lets you audit the two
-    #     "scales" after the fact instead of before. ---
+    # --- single search at BRIDGE_SEARCH_DISTANCE_M (only if
+    #     ENABLE_BRIDGING). This mask already IS the cumulative result:
+    #     every gap closeable within BRIDGE_CONFIDENT_DISTANCE_M is
+    #     included, plus every gap that additionally needed the longer
+    #     reach -- see the note on BRIDGE_SEARCH_DISTANCE_M above for why
+    #     unioning two separate fixed-distance runs wouldn't add
+    #     anything beyond this. The accompanying length raster is what
+    #     lets you audit the two "scales" after the fact instead of
+    #     before. ---
+    bridge_distance_used = BRIDGE_SEARCH_DISTANCE_M if ENABLE_BRIDGING else 0.0
+    if not ENABLE_BRIDGING:
+        print("STEP A: ENABLE_BRIDGING = False -- building a plain thresholded steep mask "
+              "(no directional gap-bridging).")
+
     total_steep_raw, total_bridge = build_bridged_steep_mask(
-        BRIDGE_SEARCH_DISTANCE_M, STEEP_MASK_TIF, desc="production",
+        bridge_distance_used, STEEP_MASK_TIF, desc="production",
         length_tif_path=BRIDGE_LENGTH_TIF,
     )
     print("Total steep pixels after bridging (raw threshold + bridge fill):", total_steep_raw)
     print("Of which bridge-fill pixels:", total_bridge)
-    print(f"Bridge length raster written to {BRIDGE_LENGTH_TIF} (metres per bridge pixel, "
-          f"0 = not a bridge). In QGIS, classify it at {BRIDGE_CONFIDENT_DISTANCE_M} m to "
-          "see confident (short) vs. extended (long-reach) bridges separately.")
+    if ENABLE_BRIDGING:
+        print(f"Bridge length raster written to {BRIDGE_LENGTH_TIF} (metres per bridge pixel, "
+              f"0 = not a bridge). In QGIS, classify it at {BRIDGE_CONFIDENT_DISTANCE_M} m to "
+              "see confident (short) vs. extended (long-reach) bridges separately.")
 
 # %%
 # ----------------------------------------------------------------------
@@ -775,66 +855,9 @@ else:
 #    filter runs. This lets fragments that gap-closing would combine
 #    into one real Auslösungsgebiet get merged first, instead of being
 #    discarded individually for being too small/too flat on their own.
-#    Checkpoint: CKPT_C_DISSOLVED.
-# ----------------------------------------------------------------------
-
-def batched(iterable, size):
-    it = iter(iterable)
-    while True:
-        batch = list(islice(it, size))
-        if not batch:
-            break
-        yield batch
-
-
-def add_polygons(dst, geom):
-    """Recursively add all polygons from any geometry."""
-    if geom is None:
-        return
-
-    gtype = ogr.GT_Flatten(geom.GetGeometryType())
-
-    if gtype == ogr.wkbPolygon:
-        dst.AddGeometry(geom)
-
-    elif gtype == ogr.wkbMultiPolygon:
-        for i in range(geom.GetGeometryCount()):
-            dst.AddGeometry(geom.GetGeometryRef(i))
-
-    elif gtype == ogr.wkbGeometryCollection:
-        for i in range(geom.GetGeometryCount()):
-            add_polygons(dst, geom.GetGeometryRef(i))
-
-
-def dissolve_geoms(geoms, batch_size=500):
-
-    partials = []
-
-    for batch in batched(geoms, batch_size):
-
-        multi = ogr.Geometry(ogr.wkbMultiPolygon)
-
-        for g in batch:
-            add_polygons(multi, g)
-
-        partials.append(multi.UnaryUnion())
-
-    multi = ogr.Geometry(ogr.wkbMultiPolygon)
-
-    for g in partials:
-        add_polygons(multi, g)
-
-    return multi.UnaryUnion()
-
-# %%
-# ----------------------------------------------------------------------
-# 7. STEP C — dissolve ALL raw candidate steep polygons, close small
-#    gaps between them, and remove interior rings (holes) BEFORE either
-#    filter runs.
-#
-# Optimized version:
-#   - Dissolves polygons in batches instead of one enormous UnaryUnion().
-#   - Removes holes after splitting into individual polygons.
+#    Polygons are dissolved in batches instead of one enormous
+#    UnaryUnion(), and holes are removed after splitting into individual
+#    polygons. Checkpoint: CKPT_C_DISSOLVED.
 # ----------------------------------------------------------------------
 
 def batched(iterable, size):
@@ -849,7 +872,6 @@ def batched(iterable, size):
 
 def add_polygons(dst, geom):
     """Recursively add Polygon geometries from any OGR geometry type."""
-
     if geom is None:
         return
 
@@ -868,15 +890,12 @@ def add_polygons(dst, geom):
 
 
 def dissolve_geoms(geoms, batch_size=500):
-    """
-    Dissolve polygons in batches to avoid very large UnaryUnion operations.
-    Handles Polygon, MultiPolygon, and GeometryCollection outputs.
-    """
-
+    """Dissolve polygons in batches to avoid very large UnaryUnion
+    operations. Handles Polygon, MultiPolygon, and GeometryCollection
+    outputs."""
     partial_unions = []
 
     for batch in batched(geoms, batch_size):
-
         multi = ogr.Geometry(ogr.wkbMultiPolygon)
 
         for g in batch:
@@ -884,7 +903,6 @@ def dissolve_geoms(geoms, batch_size=500):
 
         if multi.GetGeometryCount() > 0:
             partial_unions.append(multi.UnaryUnion())
-
 
     if len(partial_unions) == 1:
         return partial_unions[0]
@@ -895,121 +913,6 @@ def dissolve_geoms(geoms, batch_size=500):
         add_polygons(final_multi, g)
 
     return final_multi.UnaryUnion()
-
-
-def remove_holes(geom):
-    """Remove all interior rings from a Polygon or MultiPolygon."""
-    gtype = geom.GetGeometryType()
-
-    if gtype in (ogr.wkbPolygon, ogr.wkbPolygon25D):
-        poly = ogr.Geometry(ogr.wkbPolygon)
-        poly.AddGeometry(geom.GetGeometryRef(0).Clone())
-        return poly
-
-    elif gtype in (ogr.wkbMultiPolygon, ogr.wkbMultiPolygon25D):
-        multi = ogr.Geometry(ogr.wkbMultiPolygon)
-        for i in range(geom.GetGeometryCount()):
-            multi.AddGeometry(remove_holes(geom.GetGeometryRef(i)))
-        return multi
-
-    return geom
-
-
-def split_into_parts(geom):
-    """Split Polygon/MultiPolygon into a list of Polygon geometries."""
-    gtype = geom.GetGeometryType()
-
-    if gtype in (ogr.wkbPolygon, ogr.wkbPolygon25D):
-        return [geom]
-
-    elif gtype in (ogr.wkbMultiPolygon, ogr.wkbMultiPolygon25D):
-        return [
-            geom.GetGeometryRef(i).Clone()
-            for i in range(geom.GetGeometryCount())
-        ]
-
-    return [geom]
-
-
-if step_done(CKPT_C_DISSOLVED):
-    print("STEP C: checkpoint found -- loading dissolved/gap-closed/hole-free polygons.")
-    merged_parts, _ = load_vector_checkpoint(CKPT_C_DISSOLVED)
-
-else:
-    print("STEP C: dissolving ALL candidate 'Auslösungsgebiet' polygons...")
-
-    dissolved = dissolve_geoms(steep_geoms, batch_size=500)
-
-    if GAP_CLOSE_DISTANCE_M > 0:
-        print("  Closing gaps...")
-        d = GAP_CLOSE_DISTANCE_M / 2.0
-        dissolved = dissolved.Buffer(d)
-        dissolved = dissolved.Buffer(-d)
-
-    if not dissolved.IsValid():
-        print("  Repairing invalid geometry...")
-        dissolved = dissolved.MakeValid()
-
-    print("  Splitting multipart geometry...")
-    merged_parts = split_into_parts(dissolved)
-
-    print("  Removing holes...")
-    merged_parts = [remove_holes(g) for g in merged_parts]
-
-    print(f"Merged into {len(merged_parts)} candidate polygon(s)")
-
-    save_vector_checkpoint(CKPT_C_DISSOLVED, merged_parts)
-
-# %%
-# ----------------------------------------------------------------------
-# 7. STEP C — dissolve ALL raw candidate steep polygons, close small
-#    gaps between them, and remove interior rings (holes) BEFORE either
-#    filter runs.
-#
-# Optimized version:
-#   - Dissolves polygons in batches instead of one enormous UnaryUnion().
-#   - Removes holes after splitting into individual polygons.
-# ----------------------------------------------------------------------
-
-def batched(iterable, size):
-    """Yield successive batches from an iterable."""
-    it = iter(iterable)
-    while True:
-        batch = list(islice(it, size))
-        if not batch:
-            break
-        yield batch
-
-
-def dissolve_geoms(geoms, batch_size=500):
-    """
-    Dissolve polygons using batched UnaryUnion() operations.
-    This is significantly faster than unioning one huge collection.
-    """
-
-    partial_unions = []
-
-    for batch in batched(geoms, batch_size):
-        multi = ogr.Geometry(ogr.wkbMultiPolygon)
-
-        for g in batch:
-            gtype = g.GetGeometryType()
-            if gtype in (ogr.wkbMultiPolygon, ogr.wkbMultiPolygon25D):
-                for i in range(g.GetGeometryCount()):
-                    multi.AddGeometry(g.GetGeometryRef(i))
-            else:
-                multi.AddGeometry(g)
-
-        partial_unions.append(multi.UnaryUnion())
-
-    if len(partial_unions) == 1:
-        return partial_unions[0]
-
-    multi = ogr.Geometry(ogr.wkbMultiPolygon)
-    for g in partial_unions:
-        multi.AddGeometry(g)
-
-    return multi.UnaryUnion()
 
 
 def remove_holes(geom):

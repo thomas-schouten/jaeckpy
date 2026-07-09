@@ -17,20 +17,20 @@ Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'funct
 POLYGON_SOURCE_LAYER_NAME   = "Grundlage KpP_IK_Feldaufzeichungen_20260430JF"
 POLYGON_TARGET_GROUP_NAME   = "IK"
 KATEGORIE_COL     = "Kategorie"     # Spalte mit Kategorie der Polygonen
-RECURRENCES         = [100]#, 100, 300, 1000]
+RECURRENCES         = [30, 100, 300, 1000]
 MAP_SHEETS          = "Kartenblaetter"    # Layer mit Kartenblätter
 
 # Single source of truth: comment/uncomment a line to include/exclude a process
 PROCESS_NAMES = {
-     "Hm": "Hangmuren",
-    # "Rp": "Permanente Rutschungen",
-    # "Rs": "Spontane Rutschungen",
-    # "St": "Steinschlag",
+    "Hm": "Hangmuren",
+    "Rp": "Permanente Rutschungen",
+    "Rs": "Spontane Rutschungen",
+    "St": "Steinschlag",
 }
 PROCESSES = list(PROCESS_NAMES.keys())
 
 # Output path
-output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\3 Untersuchungen\Feldkartierung\IK_test"
+output_path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee\3 Untersuchungen\IK_20260907"
 
 # Get layer with map sheets
 rectangles = functions.get_rectangles("Kartenblaetter")
