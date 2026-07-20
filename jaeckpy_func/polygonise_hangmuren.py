@@ -263,6 +263,7 @@ CKPT_H_FINAL_STRIP = os.path.join(LOCAL_SCRATCH_DIR, "checkpoint_H_final_strip.g
 # any checkpoint files already sitting in LOCAL_SCRATCH_DIR.
 SKIP_EXISTING_STEPS = False
 
+# STEP A: Resample DTM to a coarser resolution (TARGET_RESOLUTION_M) and recompute slope/aspect from that
 # --- resample the DTM to a coarser resolution before doing anything
 #     else, THEN recompute slope/aspect from that coarsened DTM (rather
 #     than resampling the native slope/aspect rasters directly). See the
@@ -273,10 +274,9 @@ SKIP_EXISTING_STEPS = False
 #     use tractable on large rasters. Set RESAMPLE_TO_TARGET_RES = False
 #     to use the native-resolution slope/aspect/DTM files as-is instead.
 RESAMPLE_TO_TARGET_RES = True
-TARGET_RESOLUTION_M = 2.0
+TARGET_RESOLUTION_M = 5.0
 
-SLOPE_THRESHOLD_DEG = 25.0
-
+# STEP B: Threshold slope to build the raw steep mask (slope > SLOPE_THRESHOLD_DEG)
 # --- bridge small downslope gaps in the RAW steep mask caused by terrace-
 #     like flat treads interrupting an otherwise continuous slope. Applied
 #     BEFORE polygonizing/filtering (see module docstring for why).
@@ -288,7 +288,10 @@ SLOPE_THRESHOLD_DEG = 25.0
 #     already does a lot of the same reconnection work. Set to False to
 #     skip the directional bridging walk entirely (cheaper + simpler
 #     mask -- just the plain thresholded steep mask, no gap-filling). ---
-ENABLE_BRIDGING = False
+BUILD_MASK = True
+SLOPE_THRESHOLD_DEG = 25.0
+
+# STEP C: Polygonize the raw steep mask and apply two independent filters to each candidate polygon:
 #
 # BRIDGE_SEARCH_DISTANCE_M is the actual max distance searched (only used
 # when ENABLE_BRIDGING is True). Because the walk either succeeds within
@@ -303,18 +306,22 @@ ENABLE_BRIDGING = False
 # without hand-picking one distance for the whole raster, plus an
 # auditable record of which specific connections relied on a short vs.
 # a long reach.
-BRIDGE_SEARCH_DISTANCE_M = 6.0
 # purely a QA/visualization threshold below -- doesn't change which
 # pixels get bridged, only how you'd choose to colour/inspect them
 # afterwards in the length raster (bridges <= this are "confident";
 # longer ones are worth a visual spot-check, same idea as your terrace
 # screenshot)
+ENABLE_BRIDGING = False
+BRIDGE_SEARCH_DISTANCE_M = 6.0
 BRIDGE_CONFIDENT_DISTANCE_M = 3.0
 
+# STEP D: Filter the polygonized steep mask by minimum area (m²) and minimum elevation range (m)
 # --- polygon-level filters, applied to each "Auslösungsgebiet" candidate ---
 MIN_POLYGON_AREA_M2 = 50.0
 MIN_ELEV_DIFF_M = 5.0        # <-- set to whatever threshold you need
 
+# STEP E: Apply cleanup filters to the surviving "Auslösungsgebiet" polygons
+# Is only performed when ENABLE_BRIDGING is True, because the bridging step can leave small gaps between polygons that need to be closed before the downslope strip is generated. If ENABLE_BRIDGING is False, this step is skipped and the surviving polygons are used as-is for the downslope strip generation.
 # --- cleanup applied to the surviving "Auslösungsgebiet" polygons BEFORE
 #     the downslope strip is generated. This is a general, DIRECTION-
 #     AGNOSTIC safety net for small gaps left over after bridging (e.g.
@@ -323,6 +330,7 @@ MIN_ELEV_DIFF_M = 5.0        # <-- set to whatever threshold you need
 GAP_CLOSE_DISTANCE_M = 4.0   # close gaps <= this far apart between polygons
                               # (symmetric buffer-close, any direction)
 
+# STEP F: Generate the downslope strip mask from the surviving "Auslösungsgebiet" polygons
 # --- Auslaufstreifen (downslope strip) length, PER Auslösungsgebiet
 #     polygon: strip_length = min(STRIP_LENGTH_RATIO * downslope_extent_m,
 #     MAX_STRIP_DISTANCE_M). downslope_extent_m is how far that polygon's
