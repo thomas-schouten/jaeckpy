@@ -33,6 +33,7 @@ from qgis.core import (
     QgsSymbolLayer,
     QgsProperty,
     QgsUnitTypes,
+    QgsRectangle,
     edit
 )
 from qgis.PyQt.QtCore import Qt
@@ -1616,3 +1617,110 @@ def set_gk_style(layer, field_name="matrix_nr", kategorie=None, opacity=0.5):
     renderer = QgsRuleBasedRenderer(rules)
     layer.setRenderer(renderer)
     layer.triggerRepaint()
+
+def print_screen(
+        center_x,
+        center_y,
+        scale,
+        page_width,
+        page_height,
+        visible_layers,
+        OUTPUT_PATH
+    ):
+
+    # -----------------------------
+    # Set visible layers
+    # -----------------------------
+    set_visible_layers(visible_layers)
+
+    project = QgsProject.instance()
+
+    # -----------------------------
+    # Remove any existing layout with the same name
+    # -----------------------------
+    layout_manager = project.layoutManager()
+    existing = layout_manager.layoutByName("Auto Map")
+    if existing is not None:
+        layout_manager.removeLayout(existing)
+
+    # -----------------------------
+    # Create layout
+    # -----------------------------
+    layout = QgsPrintLayout(project)
+    layout.initializeDefaults()
+    layout.setName("Auto Map")
+
+    page = layout.pageCollection().pages()[0]
+    page.setPageSize(
+        QgsLayoutSize(
+            page_width,
+            page_height,
+            QgsUnitTypes.LayoutMillimeters
+        )
+    )
+
+    layout_manager.addLayout(layout)
+
+    # -----------------------------
+    # Add map frame
+    # -----------------------------
+    map_item = QgsLayoutItemMap(layout)
+
+    map_item.attemptMove(
+        QgsLayoutPoint(
+            0,
+            0,
+            QgsUnitTypes.LayoutMillimeters
+        )
+    )
+
+    map_item.attemptResize(
+        QgsLayoutSize(
+            page_width,
+            page_height,
+            QgsUnitTypes.LayoutMillimeters
+        )
+    )
+
+    layout.addLayoutItem(map_item)
+
+    # -----------------------------
+    # Use current visible layers
+    # -----------------------------
+    map_layers = []
+
+    for name in visible_layers:
+        layers = project.mapLayersByName(name)
+        if layers:
+            map_layers.append(layers[0])
+
+    map_item.setLayers(map_layers)
+
+    # -----------------------------
+    # Centre and scale
+    # -----------------------------
+    # Give the map item an initial (arbitrary size) extent centered on the target point
+    center_point = QgsPointXY(center_x, center_y)
+    initial_extent = QgsRectangle(
+        center_point.x() - 1,
+        center_point.y() - 1,
+        center_point.x() + 1,
+        center_point.y() + 1
+    )
+    map_item.setExtent(initial_extent)
+
+    # Now rescale around that same center
+    map_item.setScale(scale)
+
+    # -----------------------------
+    # Export
+    # -----------------------------
+    exporter = QgsLayoutExporter(layout)
+
+    exporter.dpi = 300  # Set the DPI for the export
+    exporter.exportToImage(
+        OUTPUT_PATH,
+        QgsLayoutExporter.ImageExportSettings()
+    )
+
+    print("Created:", OUTPUT_PATH)
