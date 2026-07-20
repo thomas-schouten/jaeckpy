@@ -178,7 +178,7 @@ ogr.UseExceptions()
 
 # Set the system to either "jaeckli" or "mac" depending on where the
 # script is run.
-SYSTEM = "jaeckli"
+SYSTEM = "mac"
 # Set the project to Greifensee or ZSR.
 PROJECT = "ZSR"
 
@@ -261,7 +261,7 @@ CKPT_H_FINAL_STRIP = os.path.join(LOCAL_SCRATCH_DIR, "checkpoint_H_final_strip.g
 
 # Set to False to force every step to recompute from scratch, ignoring
 # any checkpoint files already sitting in LOCAL_SCRATCH_DIR.
-SKIP_EXISTING_STEPS = True
+SKIP_EXISTING_STEPS = False
 
 # --- resample the DTM to a coarser resolution before doing anything
 #     else, THEN recompute slope/aspect from that coarsened DTM (rather
@@ -320,7 +320,7 @@ MIN_ELEV_DIFF_M = 5.0        # <-- set to whatever threshold you need
 #     AGNOSTIC safety net for small gaps left over after bridging (e.g.
 #     from polygonize's diagonal-touch artifacts) -- the terrace case
 #     above is handled separately and more precisely by BRIDGE_SEARCH_DISTANCE_M. ---
-GAP_CLOSE_DISTANCE_M = 5.0   # close gaps <= this far apart between polygons
+GAP_CLOSE_DISTANCE_M = 4.0   # close gaps <= this far apart between polygons
                               # (symmetric buffer-close, any direction)
 
 # --- Auslaufstreifen (downslope strip) length, PER Auslösungsgebiet
