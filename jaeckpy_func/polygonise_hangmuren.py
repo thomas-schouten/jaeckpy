@@ -73,6 +73,8 @@ import argparse
 import numpy as np
 import pandas as pd
 import geopandas as gpd
+import matplotlib.pyplot as plt
+import cmcrameri as cmc
 from itertools import islice
 from osgeo import gdal, ogr, osr
 from scipy.ndimage import binary_erosion
@@ -163,28 +165,25 @@ MAC_DIR = rf"/Users/thomas/Documents/_Jaeckli/{_project_name}"
 JAECKLI_LOCAL_SCRATCH_DIR = r"C:\Temp\downslope_strip_scratch"
 MAC_LOCAL_SCRATCH_DIR = os.path.join(MAC_DIR, "downslope_strip_scratch")
 
-# Test mode
-ENABLE_TEST_MODE = False
-
-# Polygon(s) used to clip all input rasters before processing.
-# Can contain one or many polygons.
-TEST_SHAPEFILE = r"/path/to/TestArea.shp"
-
+# Toggle test mode
+ENABLE_TEST_MODE = True
 TEST_SUFFIX = "_TEST" if ENABLE_TEST_MODE else ""
 
 PATHS = {
     "jaeckli": {
-        "SLOPE_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_slope{TEST_SUFFIX}.tif"),
-        "ASPECT_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_aspect{TEST_SUFFIX}.tif"),
-        "ELEVATION_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}{TEST_SUFFIX}.tif"),
+        "SLOPE_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
+        "ASPECT_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
+        "ELEVATION_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}.tif"),
         "OUTPUT_DIR": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster"),
+        "TEST_SHAPEFILE": os.path.join(JAECKLI_DIR, "G_GIS", "3_Geometrie", "Test", "Test.shp"),
         "LOCAL_SCRATCH_DIR": JAECKLI_LOCAL_SCRATCH_DIR,
     },
     "mac": {
-        "SLOPE_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_slope{TEST_SUFFIX}.tif"),
-        "ASPECT_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_aspect{TEST_SUFFIX}.tif"),
-        "ELEVATION_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}{TEST_SUFFIX}.tif"),
+        "SLOPE_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
+        "ASPECT_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
+        "ELEVATION_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}.tif"),
         "OUTPUT_DIR": os.path.join(MAC_DIR, f"Hangmuren_{_suffix}"),
+        "TEST_SHAPEFILE": os.path.join(MAC_DIR, "Test", "Test.shp"),
         "LOCAL_SCRATCH_DIR": MAC_LOCAL_SCRATCH_DIR,
     },
 }
@@ -290,7 +289,7 @@ ENABLE_MOVE_TO_OUTPUT = True      # move scratch output to OUTPUT_VECTOR
 ENABLE_SIMPLIFY_STEEP = True      # simplify dissolved steep polygons before gap-closing
 
 # --- parameters ---------------------------------------------------------
-TARGET_RESOLUTION_M = 5.0
+TARGET_RESOLUTION_M = 2.0
 SLOPE_THRESHOLD_DEG = 25.0
 
 # BRIDGE_SEARCH_DISTANCE_M is the max distance searched. A single search
@@ -301,7 +300,7 @@ SLOPE_THRESHOLD_DEG = 25.0
 BRIDGE_SEARCH_DISTANCE_M = 6.0
 BRIDGE_CONFIDENT_DISTANCE_M = 3.0
 
-MIN_POLYGON_AREA_M2 = 50.0
+MIN_POLYGON_AREA_M2 = 500.0
 MIN_ELEV_DIFF_M = 5.0
 
 # Simplification tolerance (map units) applied to dissolved steep
@@ -311,11 +310,11 @@ MIN_ELEV_DIFF_M = 5.0
 # Placed after dissolve (not before) so there's only one boundary per
 # merged blob to simplify, rather than risking slivers between
 # independently-simplified raw polygons that used to share an edge.
-SIMPLIFY_TOLERANCE_M = 2.0
+SIMPLIFY_TOLERANCE_M = 5.0
 
 # Symmetric buffer-close distance for gaps between steep polygons (any
 # direction) -- a general safety net, independent of BRIDGE_SEARCH_DISTANCE_M.
-GAP_CLOSE_DISTANCE_M = 4.0
+GAP_CLOSE_DISTANCE_M = 5.0
 
 # Auslaufstreifen length = min(STRIP_LENGTH_RATIO * downslope_extent_m, MAX_STRIP_DISTANCE_M)
 STRIP_LENGTH_RATIO = 0.5
@@ -410,6 +409,41 @@ def load_vector_checkpoint(path):
     log.info("  Loaded checkpoint: %s (%d features)", path, len(geoms))
     return geoms, attrs_list
 
+def visualize_result(raster_path, vector_path, title=None):
+    ds = gdal.Open(raster_path)
+    arr = ds.GetRasterBand(1).ReadAsArray()
+
+    # Compute raster extent from geotransform
+    gt = ds.GetGeoTransform()
+    extent = (
+        gt[0],
+        gt[0] + ds.RasterXSize * gt[1],
+        gt[3] + ds.RasterYSize * gt[5],
+        gt[3]
+    )
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+
+    # Plot raster in real-world coordinates
+    ax.imshow(arr, cmap="Blues", extent=extent)
+
+    # Plot polygons
+    if vector_path:
+        if not isinstance(vector_path, list):
+            vector_path = [vector_path]
+
+        colours = plt.get_cmap("cmc.batlow")(np.linspace(0, 1, len(vector_path)))
+
+        for colour, path in zip(colours, vector_path):
+            if os.path.exists(path):
+                gdf = gpd.read_file(path)
+                gdf.plot(ax=ax, edgecolor=colour, facecolor="none", linewidth=1.5)
+
+    if title:
+        plt.title(title)
+
+    plt.show()
+
 # %%
 # ----------------------------------------------------------------------
 # 3. STEPS 1-3 -- resample the DTM and recompute slope/aspect from it.
@@ -430,7 +464,7 @@ def resample_raster(src_path, out_path, resample_alg, target_res_m):
     ds = None
 
 
-def derive_from_dtm(dtm_path, out_path, processing, computeEdges=True):
+def derive_from_dtm(dtm_path, out_path, processing, computeEdges=False):
     if os.path.exists(out_path):
         os.remove(out_path)
     ds = gdal.DEMProcessing(out_path, dtm_path, processing, computeEdges=computeEdges)
@@ -448,8 +482,25 @@ elif step_done(True, RESAMPLED_DTM_TIF):
     active_dtm_path = RESAMPLED_DTM_TIF
 else:
     log.info("STEP 1: resampling DTM to %s m (bilinear)...", TARGET_RESOLUTION_M)
+
+    if ENABLE_TEST_MODE:
+        # Mask raster to the test polygon first, so resampling is fast and memory-cheap
+        test_gdf = gpd.read_file(PATHS[SYSTEM]["TEST_SHAPEFILE"])
+        gdal.Warp(
+            ELEVATION_FILE.replace(".tif", "_TEST.tif"),
+            ELEVATION_FILE,
+            cutlineDSName=PATHS[SYSTEM]["TEST_SHAPEFILE"],
+            cropToCutline=True,
+            dstAlpha=True
+        )
+        ELEVATION_FILE = ELEVATION_FILE.replace(".tif", "_TEST.tif")
+
     resample_raster(ELEVATION_FILE, RESAMPLED_DTM_TIF, gdal.GRA_Bilinear, TARGET_RESOLUTION_M)
     active_dtm_path = RESAMPLED_DTM_TIF
+
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the resampled slope raster in a notebook/interactive window
+        visualize_result(active_dtm_path, None, title="Recomputed Slope Raster")
 
 # STEP 2: recompute slope from the active DTM
 if not ENABLE_RECOMPUTE_SLOPE:
@@ -463,6 +514,10 @@ else:
     derive_from_dtm(active_dtm_path, RESAMPLED_SLOPE_TIF, "slope")
     active_slope_path = RESAMPLED_SLOPE_TIF
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the resampled slope raster in a notebook/interactive window
+        visualize_result(active_slope_path, None, title="Recomputed Slope Raster")
+
 # STEP 3: recompute aspect from the active DTM
 if not ENABLE_RECOMPUTE_ASPECT:
     log.info("STEP 3: disabled -- using native aspect raster.")
@@ -475,10 +530,13 @@ else:
     derive_from_dtm(active_dtm_path, RESAMPLED_ASPECT_TIF, "aspect")
     active_aspect_path = RESAMPLED_ASPECT_TIF
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the resampled slope raster in a notebook/interactive window
+        visualize_result(active_aspect_path, None, title="Recomputed Aspect Raster")
+
 dtm_ds = gdal.Open(active_dtm_path)
 slope_ds = gdal.Open(active_slope_path)
 aspect_ds = gdal.Open(active_aspect_path)
-
 
 def assert_rasters_aligned(datasets, tolerance=1e-6):
     """Guard against silently mixing rasters on different grids (e.g.
@@ -673,6 +731,10 @@ else:
     mask_ds = None
     log.info("Total steep pixels: %d", total_steep)
     record("threshold", steep_pixels=total_steep)
+
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the raw steep mask in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, None, title="Raw Steep Mask")
 
 # %%
 # ----------------------------------------------------------------------
@@ -892,6 +954,14 @@ else:
     save_vector_checkpoint(CKPT_STEEP_RAW, steep_geoms_raw)
     record("polygonize_steep", count=len(steep_geoms_raw))
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the raw steep mask in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_RAW, title="Raw Steep Mask")
+        # fig, ax = plt.subplots(figsize=(8, 6))
+        # gdf = gpd.read_file(CKPT_STEEP_RAW)
+        # gdf.plot(ax=ax, edgecolor="red", facecolor="none")
+        # # plt.title("Raw Steep Polygons")
+        # plt.show()
 # %%
 # ----------------------------------------------------------------------
 # 9. STEP 7 -- dissolve steep polygons together. Checkpoint: CKPT_STEEP_DISSOLVED.
@@ -910,6 +980,10 @@ else:
     log.info("Polygon count: %d", len(steep_geoms_dissolved))
     save_vector_checkpoint(CKPT_STEEP_DISSOLVED, steep_geoms_dissolved)
     record("dissolve_steep", count=len(steep_geoms_dissolved))
+
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the dissolved steep polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_DISSOLVED, title="Dissolved Steep Polygons")
 
 # %%
 # ----------------------------------------------------------------------
@@ -944,6 +1018,10 @@ else:
     save_vector_checkpoint(CKPT_STEEP_SIMPLIFIED, steep_geoms_simplified)
     record("simplify_steep", count=len(steep_geoms_simplified), vertices_before=before_vertices, vertices_after=after_vertices)
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the simplified steep polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_SIMPLIFIED, title="Simplified Steep Polygons")
+
 # %%
 # ----------------------------------------------------------------------
 # 10. STEP 8 -- close small gaps between steep polygons (symmetric
@@ -967,6 +1045,10 @@ else:
     save_vector_checkpoint(CKPT_STEEP_GAP_CLOSED, steep_geoms_gap_closed)
     record("gap_close", count=len(steep_geoms_gap_closed))
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the gap-closed steep polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_GAP_CLOSED, title="Gap-Closed Steep Polygons")
+
 # %%
 # ----------------------------------------------------------------------
 # 11. STEP 9 -- drop interior rings (holes). Has to happen before the
@@ -987,6 +1069,10 @@ else:
     save_vector_checkpoint(CKPT_STEEP_NO_HOLES, steep_geoms_final_shape)
     record("remove_holes_steep", count=len(steep_geoms_final_shape))
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the hole-free steep polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_NO_HOLES, title="Hole-Free Steep Polygons")
+
 # %%
 # ----------------------------------------------------------------------
 # 12. STEP 10 -- filter by minimum area. Checkpoint: CKPT_STEEP_AREA_FILTERED.
@@ -1006,6 +1092,10 @@ else:
     log.info("Remaining: %d", len(area_survivors))
     save_vector_checkpoint(CKPT_STEEP_AREA_FILTERED, area_survivors)
     record("area_filter", count=len(area_survivors))
+
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the area-filtered steep polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_STEEP_AREA_FILTERED, title="Area-Filtered Steep Polygons")
 
 # %%
 # ----------------------------------------------------------------------
@@ -1095,6 +1185,9 @@ else:
     save_vector_checkpoint(CKPT_FINAL_AUSLOSUNG, final_auslosung_geoms, final_auslosung_attrs)
     record("elev_filter", count=len(final_auslosung_geoms), removed=removed_flat)
 
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the final Auslösungsgebiet polygons in a notebook/interactive window
+        visualize_result(STEEP_MASK_RAW_TIF, CKPT_FINAL_AUSLOSUNG, title="Final Auslösungsgebiet Polygons")
 # %%
 # ----------------------------------------------------------------------
 # 14. STEP 12 -- per polygon: downslope extent -> strip length -> walk
@@ -1329,6 +1422,10 @@ else:
         log.info("Final Auslaufstreifen polygons: %d", len(final_strip_geoms))
         save_vector_checkpoint(CKPT_STRIP_FINAL, final_strip_geoms)
         record("strip_area_filter", count=len(final_strip_geoms))
+
+    if ENABLE_TEST_MODE:
+        # Quick visual check of the final Auslaufstreifen polygons in a notebook/interactive window
+        visualize_result(STRIP_MASK_TIF, [CKPT_STRIP_FINAL, CKPT_FINAL_AUSLOSUNG], title="Final Auslaufstreifen Polygons")
 
 # %%
 # ----------------------------------------------------------------------

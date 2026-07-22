@@ -34,7 +34,7 @@ from tqdm import tqdm
 SYSTEM = "mac"
 
 # Set the project to Greifensee or ZSR
-PROJECT = "ZSR"
+PROJECT = "Greifensee"
 
 # "suffix" is the filename suffix used for the swissALTI3D-derived
 # rasters for this project (DTM_swissALTI3D_<suffix>.tif, and later
@@ -56,11 +56,11 @@ _suffix = PROJECT_DIRS[PROJECT]["suffix"]
 
 # Set paths for directories on Jaeckli system or personal Mac system
 # Jaeckli
-JAECKLI_DIR = rf"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\{PROJECT_DIRS[PROJECT]["name"]}"
+JAECKLI_DIR = rf"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\{PROJECT_DIRS[PROJECT]['name']}"
 JAECKLI_LOCAL_TILE_DIR = r"C:\temp\swissalti3d_tiles"
 
 # Mac
-MAC_DIR = rf"/Users/thomas/Documents/_Jaeckli/{PROJECT_DIRS[PROJECT]["name"]}"
+MAC_DIR = rf"/Users/thomas/Documents/_Jaeckli/{PROJECT_DIRS[PROJECT]['name']}"
 
 # Make dictionary to switch between Jaeckli and Mac paths
 PATHS = {

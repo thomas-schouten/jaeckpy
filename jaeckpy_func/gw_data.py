@@ -349,7 +349,17 @@ class GroundwaterData:
                     x = df["datetime"].astype(np.int64).values
                     y = df[depth_col].astype(float).values
                     if len(x):
-                        measured_values.append(np.interp(t_ref.value, x, y))
+                        t_ref_ns = t_ref.value
+
+                        if x[0] <= t_ref_ns <= x[-1]:
+                            # Reference inside → interpolate
+                            val = np.interp(t_ref_ns, x, y)
+                        else:
+                            # Reference outside → nearest neighbour
+                            idx = np.argmin(np.abs(x - t_ref_ns))
+                            val = y[idx]
+
+                        measured_values.append(val)
 
                 offsets.append(true_val - np.mean(measured_values) if measured_values else np.nan)
 
