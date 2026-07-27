@@ -72,7 +72,6 @@ Requirements:
 import os
 import sys
 import glob
-import json
 import shutil
 import logging
 import platform
@@ -84,18 +83,27 @@ from osgeo import gdal, ogr
 from scipy.ndimage import binary_erosion
 from tqdm import tqdm
 
-# Reusable helpers, moved out of this script:
-from dtm_utils import (
-    build_grid_context,
-    step_done, require_step, record,
-    save_vector_checkpoint, load_vector_checkpoint, visualize_result,
-    resample_raster, derive_from_dtm, create_mask_raster, mask_derived_by_dtm,
-    aspect_to_direction_index, walk_downslope,
-    polygonize_mask_to_geoms, dissolve_and_split, remove_holes, collect_vertices,
-    polygon_zonal_values, polygon_downslope_length_m, rasterize_polygons_with_ids,
-    bridge_steep_mask,
+# Reusable helpers, moved out of this script. Import direction is one-way:
+#   geom_utils <- raster_utils <- dtm_utils;  pipeline_utils is independent.
+from geom_utils import (
+    buffer_geoms, dissolve_polygons, simplify_polygons, close_gaps,
+    simplify_flush_to_source, enclosed_gap_fills, remove_holes, count_vertices,
+    close_gaps_to_perimeter,
 )
-from geom_utils import buffer_geoms, dissolve_polygons, simplify_polygons, close_gaps, simplify_flush_to_source, enclosed_gap_fills
+from raster_utils import (
+    resample_raster, create_mask_raster, mask_raster_by_reference,
+    polygonize_mask_to_geoms, polygon_zonal_values, rasterize_polygons_with_ids,
+    raster_footprint,
+)
+from dtm_utils import (
+    build_terrain_context, derive_from_dtm,
+    aspect_to_direction_index, walk_downslope,
+    polygon_downslope_length_m, bridge_steep_mask,
+)
+from pipeline_utils import (
+    step_done, require_step, new_manifest, record, save_manifest,
+    save_vector_checkpoint, load_vector_checkpoint, visualize_result,
+)
 
 gdal.UseExceptions()
 ogr.UseExceptions()
@@ -163,8 +171,9 @@ def _parse_cli_args():
 
 _cli_args, _auto_system = _parse_cli_args()
 SYSTEM = _cli_args.system
-# PROJECT = _cli_args.project
-PROJECT = "Greifensee"
+# Set to None to honour --project; a string here pins the run to one project.
+PROJECT_OVERRIDE = "Greifensee"
+PROJECT = PROJECT_OVERRIDE or _cli_args.project
 log.info("SYSTEM=%s (auto-detected: %s), PROJECT=%s", SYSTEM, _auto_system, PROJECT)
 
 _project_name = PROJECT_DIRS[PROJECT]["name"]
@@ -182,6 +191,7 @@ TEST_SUFFIX = "_TEST" if ENABLE_TEST_MODE else ""
 
 PATHS = {
     "jaeckli": {
+        "PERIMETER_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "3_Geometrie", f"Perimeter_{_suffix}.gpkg"),
         "SLOPE_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
         "ASPECT_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
         "ELEVATION_FILE": os.path.join(JAECKLI_DIR, "G_GIS", "4_Raster", f"DTM_swissALTI3D_{_suffix}.tif"),
@@ -190,6 +200,7 @@ PATHS = {
         "LOCAL_SCRATCH_DIR": JAECKLI_LOCAL_SCRATCH_DIR,
     },
     "mac": {
+        "PERIMETER_FILE": os.path.join(MAC_DIR, "Untersuchungsperimeter", f"Peri_ZSR.shp" if PROJECT == "ZSR" else f"Syn_Perimeter.shp"),
         "SLOPE_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
         "ASPECT_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
         "ELEVATION_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}.tif"),
@@ -198,11 +209,10 @@ PATHS = {
         "LOCAL_SCRATCH_DIR": MAC_LOCAL_SCRATCH_DIR,
     },
 }
-
 SLOPE_FILE = PATHS[SYSTEM]["SLOPE_FILE"]
 ASPECT_FILE = PATHS[SYSTEM]["ASPECT_FILE"]
 ELEVATION_FILE = PATHS[SYSTEM]["ELEVATION_FILE"]
-
+PERIMETER_FILE = PATHS[SYSTEM]["PERIMETER_FILE"]
 OUTPUT_TYPE = "gpkg"   # "gpkg" (recommended) or "shp"
 output_dir = PATHS[SYSTEM]["OUTPUT_DIR"]
 OUTPUT_VECTOR = os.path.join(output_dir, f"Hangmuren_{_suffix}.{OUTPUT_TYPE}")
@@ -298,6 +308,7 @@ ENABLE_REMOVE_HOLES_STRIP = True  # drop interior rings from strip polygons
 ENABLE_FILL_ENCLOSED = True       # fill any strip polygons fully enclosed by steep polygons (optional, but recommended)
 ENABLE_SIMPLIFY_STRIP = True      # simplify strip polygons, kept flush to their Ausloesungsgebiet
 ENABLE_STRIP_AREA_FILTER = True   # drop tiny strip fragments
+ENABLE_PERIMETER_GAP_CLOSE = True # close slivers between polygons and the perimeter edge
 ENABLE_COMBINE_OUTPUT = True      # required -- write the combined output vector
 ENABLE_MOVE_TO_OUTPUT = True      # move scratch output to OUTPUT_VECTOR
 ENABLE_SIMPLIFY_STEEP = True      # simplify dissolved steep polygons before gap-closing
@@ -333,6 +344,15 @@ SPIKE_MIN_WIDTH = 2.0
 # direction) -- a general safety net, independent of BRIDGE_SEARCH_DISTANCE_M.
 GAP_CLOSE_DISTANCE_M = 5.0
 
+# Perimeter gap-closing. The perimeter is the study-area boundary: either
+# an explicit vector file, or (PERIMETER_FILE = None) the valid-data
+# footprint of the active DTM, which is what the raster was clipped to.
+# Slivers narrower than GAP_CLOSE_DISTANCE_M between a polygon and that
+# boundary are merged into the polygon -- the same tolerance, and the same
+# semantics, as the polygon-to-polygon close in step 8.
+PERIMETER_FOOTPRINT_RES_M = 10.0   # coarsen the DTM mask before tracing the footprint
+PERIMETER_SIMPLIFY_M = 2.0         # thin the traced footprint outline
+
 # Runout-strip (Auslaufstreifen) simplification. STRIP_SIMPLIFY_TOLERANCE_M
 # is the Douglas-Peucker tolerance for the strip outline; simplifying the
 # strip on its own could pull its boundary away from the steep area it
@@ -353,7 +373,7 @@ TILE_ROWS = 1024   # tile height in pixels; memory per tile scales ~ TILE_ROWS *
 _config_for_manifest = {}
 log.info("Configuration:")
 for var in [
-    "SYSTEM", "PROJECT", "SLOPE_FILE", "ASPECT_FILE", "ELEVATION_FILE",
+    "SYSTEM", "PROJECT", "PERIMETER_FILE", "SLOPE_FILE", "ASPECT_FILE", "ELEVATION_FILE",
     "OUTPUT_VECTOR", "LOCAL_SCRATCH_DIR", "SKIP_EXISTING_STEPS",
     "ENABLE_RESAMPLE_DTM", "ENABLE_RECOMPUTE_SLOPE", "ENABLE_RECOMPUTE_ASPECT",
     "ENABLE_THRESHOLD", "ENABLE_BRIDGING", "ENABLE_POLYGONIZE_STEEP",
@@ -366,6 +386,9 @@ for var in [
     "MIN_POLYGON_AREA_M2", "MIN_ELEV_DIFF_M", "SIMPLIFY_TOLERANCE_M", "GAP_CLOSE_DISTANCE_M",
     "STRIP_SIMPLIFY_TOLERANCE_M", "STRIP_GAP_CLOSE_DISTANCE_M",
     "STRIP_LENGTH_RATIO", "MAX_STRIP_DISTANCE_M", "TILE_ROWS",
+    "ENABLE_TEST_MODE", "ENABLE_FILL_ENCLOSED", "POLYGON_BUFFER_DISTANCE_M",
+    "SPIKE_MIN_WIDTH", "BRIDGE_CONFIDENT_DISTANCE_M",
+    "ENABLE_PERIMETER_GAP_CLOSE", "PERIMETER_FOOTPRINT_RES_M",
 ]:
     value = globals()[var]
     log.info("  %s = %s", var, value)
@@ -373,7 +396,7 @@ for var in [
 
 # In-memory record of what each step produced, written to
 # RUN_MANIFEST_JSON at the very end for reproducibility/diagnostics.
-run_manifest = {"config": _config_for_manifest, "steps": {}}
+run_manifest = new_manifest(_config_for_manifest)
 
 # %%
 # ----------------------------------------------------------------------
@@ -421,7 +444,7 @@ elif step_done(True, SKIP_EXISTING_STEPS, RESAMPLED_SLOPE_TIF):
 else:
     log.info("STEP 2: recomputing slope from the active DTM...")
     derive_from_dtm(active_dtm_path, RESAMPLED_SLOPE_TIF, "slope")
-    mask_derived_by_dtm(RESAMPLED_SLOPE_TIF, active_dtm_path, tile_rows=TILE_ROWS)
+    mask_raster_by_reference(RESAMPLED_SLOPE_TIF, active_dtm_path, tile_rows=TILE_ROWS)
     active_slope_path = RESAMPLED_SLOPE_TIF
 
     if ENABLE_TEST_MODE:
@@ -438,7 +461,7 @@ elif step_done(True, SKIP_EXISTING_STEPS, RESAMPLED_ASPECT_TIF):
 else:
     log.info("STEP 3: recomputing aspect from the active DTM...")
     derive_from_dtm(active_dtm_path, RESAMPLED_ASPECT_TIF, "aspect")
-    mask_derived_by_dtm(RESAMPLED_ASPECT_TIF, active_dtm_path, tile_rows=TILE_ROWS)
+    mask_raster_by_reference(RESAMPLED_ASPECT_TIF, active_dtm_path, tile_rows=TILE_ROWS)
     active_aspect_path = RESAMPLED_ASPECT_TIF
 
     if ENABLE_TEST_MODE:
@@ -448,7 +471,7 @@ else:
 # Open the three working rasters, verify they share a grid, and derive
 # all the shared quantities the steps below rely on. ctx keeps the
 # datasets alive and carries srs/projection/geotransform/bands/tiling.
-ctx = build_grid_context(active_dtm_path, active_slope_path, active_aspect_path,
+ctx = build_terrain_context(active_dtm_path, active_slope_path, active_aspect_path,
                          TILE_ROWS, MAX_STRIP_DISTANCE_M)
 
 # Convenience locals for the inline tile loops below (Steps 4 and 13).
@@ -550,7 +573,7 @@ if step_done(ENABLE_DISSOLVE_STEEP, SKIP_EXISTING_STEPS, CKPT_STEEP_DISSOLVED):
 else:
     if ENABLE_DISSOLVE_STEEP:
         log.info("STEP 7: dissolving steep polygons...")
-        steep_geoms_dissolved = dissolve_and_split(steep_geoms_raw)
+        steep_geoms_dissolved = dissolve_polygons(steep_geoms_raw)
     else:
         log.info("STEP 7: disabled -- polygons carried forward unmerged.")
         steep_geoms_dissolved = steep_geoms_raw
@@ -578,15 +601,15 @@ if step_done(ENABLE_SIMPLIFY_STEEP, SKIP_EXISTING_STEPS, CKPT_STEEP_SIMPLIFIED):
 else:
     if ENABLE_SIMPLIFY_STEEP:
         log.info("STEP 7B: simplifying with tolerance %s m...", SIMPLIFY_TOLERANCE_M)
-        before_vertices = sum(len(collect_vertices(g)) for g in steep_geoms_dissolved)
+        before_vertices = count_vertices(steep_geoms_dissolved)
         steep_geoms_simplified = simplify_polygons(steep_geoms_dissolved, SIMPLIFY_TOLERANCE_M, SPIKE_MIN_WIDTH)
-        after_vertices = sum(len(collect_vertices(g)) for g in steep_geoms_simplified)
+        after_vertices = count_vertices(steep_geoms_simplified)
         log.info("Vertices: %d -> %d (%.0f%% reduction)", before_vertices, after_vertices,
                  100 * (1 - after_vertices / max(before_vertices, 1)))
     else:
         log.info("STEP 7B: disabled -- polygons carried forward unsimplified.")
         steep_geoms_simplified = steep_geoms_dissolved
-        before_vertices = after_vertices = sum(len(collect_vertices(g)) for g in steep_geoms_simplified)
+        before_vertices = after_vertices = count_vertices(steep_geoms_simplified)
     save_vector_checkpoint(CKPT_STEEP_SIMPLIFIED, steep_geoms_simplified, ctx)
     record(run_manifest, "simplify_steep", count=len(steep_geoms_simplified),
            vertices_before=before_vertices, vertices_after=after_vertices)
@@ -861,8 +884,6 @@ else:
             strip_geoms_raw = buffer_geoms(strip_geoms_raw, POLYGON_BUFFER_DISTANCE_M)
 
         log.info("Raw strip polygons: %d", len(strip_geoms_raw))
-    
-        log.info("Raw strip polygons: %d", len(strip_geoms_raw))
         save_vector_checkpoint(CKPT_STRIP_RAW, strip_geoms_raw, ctx)
         record(run_manifest, "polygonize_strip", count=len(strip_geoms_raw))
 
@@ -873,7 +894,7 @@ else:
     else:
         if ENABLE_DISSOLVE_STRIP and strip_geoms_raw:
             log.info("STEP 15: dissolving strip polygons...")
-            strip_geoms_dissolved = dissolve_and_split(strip_geoms_raw)
+            strip_geoms_dissolved = dissolve_polygons(strip_geoms_raw)
         else:
             log.info("STEP 15: disabled (or nothing to dissolve) -- carried forward unchanged.")
             strip_geoms_dissolved = strip_geoms_raw
@@ -907,13 +928,13 @@ else:
         if ENABLE_SIMPLIFY_STRIP:
             log.info("STEP 16B: simplifying strip (tol %s m), flush to Ausloesungsgebiet (gap-close %s m)...",
                      STRIP_SIMPLIFY_TOLERANCE_M, STRIP_GAP_CLOSE_DISTANCE_M)
-            before_vertices = sum(len(collect_vertices(g)) for g in strip_geoms_no_holes)
+            before_vertices = count_vertices(strip_geoms_no_holes)
             strip_geoms_simplified = simplify_flush_to_source(
                 strip_geoms_no_holes, final_ausloesung_geoms,
                 STRIP_SIMPLIFY_TOLERANCE_M, STRIP_GAP_CLOSE_DISTANCE_M,
                 SPIKE_MIN_WIDTH
             )
-            after_vertices = sum(len(collect_vertices(g)) for g in strip_geoms_simplified)
+            after_vertices = count_vertices(strip_geoms_simplified)
             log.info("Vertices: %d -> %d (%.0f%% reduction), polygons: %d",
                      before_vertices, after_vertices,
                      100 * (1 - after_vertices / max(before_vertices, 1)), len(strip_geoms_simplified))
@@ -964,6 +985,59 @@ else:
 
 # %%
 # ----------------------------------------------------------------------
+# 13b. STEP 17D -- close gaps between the polygons and the outer boundary
+#      of the study perimeter, at the same tolerance as step 8's
+#      polygon-to-polygon close. Runs on both categories at once, so a
+#      sliver is attributed to whichever polygon actually borders it,
+#      then overwrites both final checkpoints.
+# ----------------------------------------------------------------------
+
+if not ENABLE_PERIMETER_GAP_CLOSE:
+    log.info("STEP 17D: disabled -- perimeter slivers left open.")
+else:
+    PERIMETER_FILE = None
+    if PERIMETER_FILE:
+        log.info("STEP 17D: reading perimeter from %s", PERIMETER_FILE)
+        perimeter_gdf = gpd.read_file(PERIMETER_FILE)
+        if perimeter_gdf.crs is not None and perimeter_gdf.crs != projection:
+            perimeter_gdf = perimeter_gdf.to_crs(projection)
+        perimeter_geom = perimeter_gdf.geometry.unary_union
+    else:
+        log.info("STEP 17D: deriving perimeter from the valid-data footprint of the DTM...")
+        perimeter_geom = raster_footprint(active_dtm_path,
+                                          target_res_m=PERIMETER_FOOTPRINT_RES_M,
+                                          simplify_tolerance=PERIMETER_SIMPLIFY_M)
+
+    n_before = len(final_ausloesung_geoms) + len(final_strip_geoms)
+    area_before = sum(g.area for g in final_ausloesung_geoms + final_strip_geoms)
+
+    # Both categories go in together: a sliver at the edge may border either
+    # one, and whichever shares the longer edge with it should absorb it.
+    # The count and order are preserved, so the split back out is positional
+    # and poly_id stays aligned with final_ausloesung_attrs.
+    combined_closed = close_gaps_to_perimeter(
+        final_ausloesung_geoms + final_strip_geoms, perimeter_geom, GAP_CLOSE_DISTANCE_M
+    )
+    n_aus = len(final_ausloesung_geoms)
+    final_ausloesung_geoms = combined_closed[:n_aus]
+    final_strip_geoms = combined_closed[n_aus:]
+
+    area_after = sum(g.area for g in combined_closed)
+    log.info("STEP 17D: closed perimeter slivers <= %s m -- %d polygons, area %.0f -> %.0f m2 (+%.0f).",
+             GAP_CLOSE_DISTANCE_M, n_before, area_before, area_after, area_after - area_before)
+
+    save_vector_checkpoint(CKPT_FINAL_AUSLOESUNG, final_ausloesung_geoms, ctx, final_ausloesung_attrs)
+    if final_strip_geoms:
+        save_vector_checkpoint(CKPT_STRIP_FINAL, final_strip_geoms, ctx)
+    record(run_manifest, "perimeter_gap_close", polygons=n_before,
+           area_added_m2=round(area_after - area_before, 1))
+
+    if ENABLE_TEST_MODE:
+        visualize_result(STEEP_MASK_RAW_TIF, [CKPT_FINAL_AUSLOESUNG, CKPT_STRIP_FINAL],
+                         title="After perimeter gap-close")
+
+# %%
+# ----------------------------------------------------------------------
 # 14. STEP 18 -- combine Ausloesungsgebiet + Auslaufstreifen into the
 #     final output vector (required).
 # ----------------------------------------------------------------------
@@ -984,6 +1058,59 @@ if os.path.exists(CKPT_STRIP_FINAL):
 elif final_strip_geoms:
     strip_geoms_final = final_strip_geoms
 
+# ---- link each Auslaufstreifen back to its Ausloesungsgebiet ----------
+# A strip was grown from the steep polygon directly above it and, after
+# simplify_flush_to_source (step 16B), shares an exact edge with it -- so
+# the source is the Ausloesungsgebiet with the longest shared boundary.
+# Scoring on shared *edge length* rather than proximity is what keeps a
+# strip from being attributed to a neighbour it only touches at a corner.
+# If the two aren't flush (ENABLE_SIMPLIFY_STRIP off, or a gap left by
+# hole removal), the shared edge is empty and we fall back to a thin
+# buffer intersection, whose area / tolerance approximates the same length.
+LINK_TOLERANCE_M = 1.0   # max gap still counted as "adjacent"
+LINK_MIN_SHARE = 0.05    # ignore sources contributing < 5% of the best edge
+
+ausloesung_gdf = gpd.GeoDataFrame(
+    {"poly_id": [a["poly_id"] for a in ausloesung_attrs]},
+    geometry=ausloesung_geoms, crs=projection,
+)
+ausloesung_sindex = ausloesung_gdf.sindex
+
+
+def _shared_edge_m(strip_geom, source_geom):
+    touch = strip_geom.intersection(source_geom)
+    if not touch.is_empty and touch.length > 0:
+        return touch.length                                           # flush: exact
+    probe = strip_geom.buffer(LINK_TOLERANCE_M)
+    return probe.intersection(source_geom).area / LINK_TOLERANCE_M    # not flush: approx
+
+
+def link_strip_to_ausloesung(strip_geom):
+    """(dominant poly_id, [all contributing poly_ids]) for one strip polygon.
+
+    Step 15 dissolves the strip mask, so one strip polygon can sit below
+    several Ausloesungsgebiete; the full list is kept in src_poly_ids while
+    src_poly_id holds the one with the longest shared edge."""
+    probe = strip_geom.buffer(LINK_TOLERANCE_M)
+    try:
+        candidates = ausloesung_sindex.query(probe, predicate="intersects")
+    except TypeError:                                   # geopandas < 0.10
+        candidates = ausloesung_sindex.intersection(probe.bounds)
+
+    scored = []
+    for i in candidates:
+        score = _shared_edge_m(strip_geom, ausloesung_gdf.geometry.iloc[i])
+        if score > 0:
+            scored.append((score, int(ausloesung_gdf["poly_id"].iloc[i])))
+    if not scored:
+        return None, []
+
+    scored.sort(reverse=True)
+    cutoff = scored[0][0] * LINK_MIN_SHARE
+    kept = [pid for score, pid in scored if score >= cutoff]
+    return kept[0], kept
+
+
 records = []
 geoms = []
 for geom, attrs in zip(ausloesung_geoms, ausloesung_attrs):
@@ -991,12 +1118,37 @@ for geom, attrs in zip(ausloesung_geoms, ausloesung_attrs):
         "value": 1,
         "Kategorie": "Ausloesungsgebiet",
         "poly_id": attrs["poly_id"],
+        "src_poly_id": attrs["poly_id"],       # points at itself, so one join covers both
+        "src_poly_ids": str(attrs["poly_id"]),
+        "n_sources": 1,
         "slope_avg": slope_avg_by_poly_id.get(attrs["poly_id"]),
     })
     geoms.append(geom)
-for geom in strip_geoms_final:
-    records.append({"value": 1, "Kategorie": "Auslaufstreifen", "poly_id": None, "slope_avg": None})
+
+n_unlinked = 0
+n_multi = 0
+for geom in tqdm(strip_geoms_final, desc="Linking strips"):
+    src_id, src_ids = link_strip_to_ausloesung(geom)
+    n_unlinked += src_id is None
+    n_multi += len(src_ids) > 1
+    records.append({
+        "value": 1,
+        "Kategorie": "Auslaufstreifen",
+        "poly_id": None,
+        "src_poly_id": src_id,
+        "src_poly_ids": ",".join(str(i) for i in src_ids),
+        "n_sources": len(src_ids),
+        "slope_avg": slope_avg_by_poly_id.get(src_id),
+    })
     geoms.append(geom)
+
+log.info("Strip -> Ausloesungsgebiet links: %d resolved, %d unlinked, %d spanning several sources.",
+         len(strip_geoms_final) - n_unlinked, n_unlinked, n_multi)
+if n_unlinked:
+    log.warning("%d strip polygon(s) found no Ausloesungsgebiet within %s m -- "
+                "raise LINK_TOLERANCE_M if that looks wrong.", n_unlinked, LINK_TOLERANCE_M)
+record(run_manifest, "link_strips", linked=len(strip_geoms_final) - n_unlinked,
+       unlinked=n_unlinked, multi_source=n_multi)
 
 if os.path.exists(LOCAL_OUTPUT_VECTOR):
     if OUTPUT_TYPE == "shp":
@@ -1045,8 +1197,7 @@ else:
 #     counts -- for reproducibility and after-the-fact diagnostics.
 # ----------------------------------------------------------------------
 
-with open(RUN_MANIFEST_JSON, "w") as f:
-    json.dump(run_manifest, f, indent=2, default=str)
+save_manifest(run_manifest, RUN_MANIFEST_JSON)
 log.info("Run manifest written: %s", RUN_MANIFEST_JSON)
 
 # %%
