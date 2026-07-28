@@ -1,24 +1,5 @@
 """
-dtm_utils -- terrain analysis: slope, aspect, and everything that walks
-downslope.
-
-This is the module that knows what the bands *mean*. Generic raster
-plumbing (grid context, warping, polygonize, rasterize, zonal reads) lives
-in raster_utils; pure geometry lives in geom_utils.
-
-Contents:
-  * TerrainContext / build_terrain_context -- a raster_utils.GridContext
-    plus the DTM/slope/aspect datasets, bands and nodata values, and the
-    walk step budget derived from the max strip distance.
-  * derive_from_dtm       -- slope/aspect/hillshade via gdal.DEMProcessing
-  * aspect_to_direction_index, shift_array, neighbour_in_own_direction,
-    walk_downslope -- the directional walker primitives
-  * polygon_downslope_length_m -- how far a polygon spans along its own
-    mean aspect direction
-  * bridge_steep_mask     -- the whole bridging step
-
-Import direction: dtm_utils -> raster_utils -> geom_utils. Nothing here
-imports pipeline_utils.
+Toolbox for digital terrain analysis.
 """
 
 import os
@@ -111,12 +92,33 @@ build_grid_context = build_terrain_context
 # ----------------------------------------------------------------------
 # Slope / aspect derivation.
 # ----------------------------------------------------------------------
-def derive_from_dtm(dtm_path, out_path, processing, computeEdges=False):
-    """gdal.DEMProcessing wrapper: processing is 'slope', 'aspect',
+def derive_from_dtm(
+            dtm_path, 
+            out_path, 
+            processing, 
+            computeEdges=False
+        ):
+    """
+    gdal.DEMProcessing wrapper: processing is 'slope', 'aspect',
     'hillshade', 'roughness', ...
+    Saves the output raster to out_path rather than returning a dataset, and raises RuntimeError if the processing fails.
+    
+    Parameters
+    ----------
+    dtm_path : str
+        Path to the input DTM raster.
+    out_path : str
+        Path to the output raster.
+    processing : str
+        The type of processing to perform ('slope', 'aspect', etc.).
+    computeEdges : bool, optional
+        Whether to compute edges (default is False).
 
-    (This function was defined twice, identically, in the old dtm_utils --
-    the second definition silently shadowed the first.)"""
+    Raises
+    ------
+    RuntimeError
+        If gdal.DEMProcessing fails to create the output raster.
+    """
     if os.path.exists(out_path):
         os.remove(out_path)
     ds = gdal.DEMProcessing(out_path, dtm_path, processing, computeEdges=computeEdges)
