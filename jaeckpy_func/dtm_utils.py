@@ -171,7 +171,8 @@ def neighbour_in_own_direction(value_mask, direction_indices):
 
 
 def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_size, x_size,
-                   max_steps, on_advance, initial_active=None, climb_tolerance_m=0.0):
+                   max_steps, on_advance, initial_active=None, climb_tolerance_m=0.0,
+                   direction_grid=None):
     """Step outward from (start_rows, start_cols) one pixel at a time
     along each walk's own direction_indices, for up to max_steps steps.
     A walk stops on its own once it would leave the tile or step uphill
@@ -186,6 +187,17 @@ def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_s
     reached a target, exhausted a per-walk step budget). Return None if
     nothing should stop early beyond the generic bounds/uphill checks.
 
+    direction_grid selects how a walk is steered. Left as None, each walk keeps
+    the direction it started with, so its path is a straight ray in one of the
+    eight compass directions -- fine over the short distances the strip growth
+    covers. Pass a full-tile grid of direction indices (aspect_to_direction_index
+    applied to the aspect tile) and the direction is instead re-read at every
+    cell the walk enters, so the path follows the terrain and curves around
+    spurs. That costs about 1.5x per step and matters as soon as a walk runs
+    far enough for the fall line to bend. Cells where aspect is nodata yield an
+    arbitrary index; walks entering them are caught by the elevation check
+    instead, provided slope/aspect share the DTM's nodata footprint.
+
     climb_tolerance_m lets a walk climb over small obstacles instead of
     stopping at the first rise: a step is allowed while the next cell sits no
     more than that far above the *lowest* elevation the walk has reached, so
@@ -193,6 +205,8 @@ def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_s
     re-crossing the same bump. 0.0 (the default) stops at any rise, which is
     the original behaviour.
     """
+    if direction_grid is not None:
+        direction_indices = direction_indices.copy()   # updated in place below
     current_rows = start_rows.copy()
     current_cols = start_cols.copy()
     current_elev = dtm_tile[current_rows, current_cols].copy()
@@ -233,6 +247,8 @@ def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_s
         current_cols[ok_idx] = ok_next_cols
         current_elev[ok_idx] = ok_next_elev
         min_elev[ok_idx] = np.minimum(min_elev[ok_idx], ok_next_elev)
+        if direction_grid is not None:
+            direction_indices[ok_idx] = direction_grid[ok_next_rows, ok_next_cols]
         if stop_now_mask is not None and np.any(stop_now_mask):
             active[ok_idx[stop_now_mask]] = False
 
