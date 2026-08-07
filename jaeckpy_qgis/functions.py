@@ -347,7 +347,7 @@ def create_layout(
     legend = QgsLayoutItemLabel(layout)
     font = QFont("Arial", 12)
     lines = [
-        "Gefahrenkarte Greifensee",
+        "Gefahrenkarte Zürichsee Rechtsufer",
         title,
         rect_name,
         "Situation 1:10'000"
@@ -492,7 +492,7 @@ def make_safe_filename(name):
     return re.sub(r'[<>:"/\\|?*]', '_', name)
 
 
-def export_layout_to_pdf(rect_name, type, layout, output_path):
+def export_layout_to_pdf(rect_name, type, layout, output_path, dpi=300):
     """
     Export a QgsPrintLayout to a PDF file, replacing any existing file with the same name.
     
@@ -513,7 +513,7 @@ def export_layout_to_pdf(rect_name, type, layout, output_path):
     rect_name_safe = make_safe_filename(rect_name)
 
     # Full output path
-    output_file = os.path.join(output_path, type, f"{rect_name_safe}_{type}.pdf")
+    output_file = os.path.join(output_path, type, f"{rect_name_safe}_{type}.pdf" if type != "" else f"{rect_name_safe}.pdf")
 
     # Delete existing file if it exists
     if os.path.exists(output_file):
@@ -522,7 +522,9 @@ def export_layout_to_pdf(rect_name, type, layout, output_path):
 
     # Export PDF
     exporter = QgsLayoutExporter(layout)
-    result = exporter.exportToPdf(output_file, QgsLayoutExporter.PdfExportSettings())
+    pdf_settings = QgsLayoutExporter.PdfExportSettings()
+    pdf_settings.dpi = dpi
+    result = exporter.exportToPdf(output_file, pdf_settings)
 
     if result == QgsLayoutExporter.Success:
         print(f"✅ Layout '{layout.name()}' saved to '{output_file}'")
@@ -564,7 +566,7 @@ def get_rectangles(layer_name):
 
 def make_map(
     rectangle_name,
-    type,
+    type="",
     orientation="adjust",
     scale=1e4,
     layout_name="Temp",
@@ -572,6 +574,7 @@ def make_map(
     rectangle_name_field="Name",
     layer_name="Kartenblaetter",
     title="Karte",
+    dpi=200,
     margin_mm=5,
     open_map=True,
     save_map=False,
@@ -654,7 +657,7 @@ def make_map(
         
     if save_map == True:
         # Save map
-        export_layout_to_pdf(rectangle_name, type, layout, output_path)
+        export_layout_to_pdf(rectangle_name, type, layout, output_path, dpi)
 
     if print_map == True:
         # Print layout
@@ -1624,14 +1627,16 @@ def print_screen(
         scale,
         page_width,
         page_height,
-        visible_layers,
-        OUTPUT_PATH
+        OUTPUT_PATH,
+        visible_layers=None,
+        dpi=300,
     ):
 
     # -----------------------------
     # Set visible layers
     # -----------------------------
-    set_visible_layers(visible_layers)
+    if visible_layers is not None:
+        set_visible_layers(visible_layers)
 
     project = QgsProject.instance()
 
@@ -1689,12 +1694,17 @@ def print_screen(
     # -----------------------------
     map_layers = []
 
-    for name in visible_layers:
-        layers = project.mapLayersByName(name)
-        if layers:
-            map_layers.append(layers[0])
+    if visible_layers is None:
+        # If no specific visible layers are provided, use all layers in the project
+        map_layers = list(project.mapLayers().values())
 
-    map_item.setLayers(map_layers)
+    else:
+        for name in visible_layers:
+            layers = project.mapLayersByName(name)
+            if layers:
+                map_layers.append(layers[0])
+
+        map_item.setLayers(map_layers)
 
     # -----------------------------
     # Centre and scale
@@ -1717,10 +1727,18 @@ def print_screen(
     # -----------------------------
     exporter = QgsLayoutExporter(layout)
 
-    exporter.dpi = 300  # Set the DPI for the export
-    exporter.exportToImage(
-        OUTPUT_PATH,
-        QgsLayoutExporter.ImageExportSettings()
-    )
+    exporter.dpi = dpi  # Set the DPI for the export
+    if OUTPUT_PATH.lower().endswith(".pdf"):
+        exporter.exportToPdf(
+            OUTPUT_PATH,
+            QgsLayoutExporter.PdfExportSettings()
+        )
+    elif OUTPUT_PATH.lower().endswith(".png") or OUTPUT_PATH.lower().endswith(".jpg") or OUTPUT_PATH.lower().endswith(".jpeg"):
+        exporter.exportToImage(
+            OUTPUT_PATH,
+            QgsLayoutExporter.ImageExportSettings()
+        )
+    else:
+        raise ValueError("Unsupported output format. Please use .pdf, .png, .jpg, or .jpeg.")
 
     print("Created:", OUTPUT_PATH)
