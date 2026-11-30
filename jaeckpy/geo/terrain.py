@@ -1,17 +1,25 @@
 """
-Toolbox for digital terrain analysis.
+Digital terrain analysis: slope/aspect derivation, downslope walks along the aspect,
+bridging of terrace-broken steep areas.
+
+All functions take a ``TerrainContext`` (a ``jaeckpy.geo.raster.GridContext`` plus the
+DTM/slope/aspect bands), built with :func:`build_terrain_context`.
 """
 
+# Standard libraries
 import os
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Dict, Optional, Tuple
 
+# Third-party libraries
 import numpy as np
 from osgeo import gdal
+from shapely.geometry.base import BaseGeometry
 
-from geom_utils import collect_vertices
-from raster_utils import (
+# Local libraries
+from .geometry import collect_vertices
+from .raster import (
     GridContext, grid_fields, assert_rasters_aligned,
     create_mask_raster, polygon_zonal_values, mask_raster_by_reference,
 )
@@ -20,7 +28,8 @@ gdal.UseExceptions()
 
 log = logging.getLogger("downslope_strip.dtm")
 
-DIRECTIONS = {
+#: Row/column offsets of the 8 neighbours, indexed by direction (0 = N, clockwise in 45° steps).
+DIRECTIONS: Dict[int, Tuple[int, int]] = {
     0: (-1, 0), 1: (-1, 1), 2: (0, 1), 3: (1, 1),
     4: (1, 0), 5: (1, -1), 6: (0, -1), 7: (-1, -1),
 }
@@ -33,9 +42,34 @@ DIR_COL = np.array([DIRECTIONS[i][1] for i in range(8)], dtype=np.int8)
 # ----------------------------------------------------------------------
 @dataclass
 class TerrainContext(GridContext):
-    """GridContext + the three working terrain rasters. Because it *is* a
-    GridContext, every raster_utils function takes it unchanged; only the
-    functions that actually read elevation or aspect need the extra fields."""
+    """
+    Class that holds a GridContext plus the three working terrain rasters. Because it is a
+    GridContext, every ``jaeckpy.geo.raster`` function takes it unchanged; only functions that
+    read elevation or aspect need the extra fields.
+
+    :param dtm_ds:              open DTM dataset (kept alive so the bands stay valid)
+    :type dtm_ds:               osgeo.gdal.Dataset
+    :param slope_ds:            open slope dataset
+    :type slope_ds:             osgeo.gdal.Dataset
+    :param aspect_ds:           open aspect dataset
+    :type aspect_ds:            osgeo.gdal.Dataset
+    :param dtm_band:            DTM band
+    :type dtm_band:             osgeo.gdal.Band
+    :param slope_band:          slope band
+    :type slope_band:           osgeo.gdal.Band
+    :param aspect_band:         aspect band
+    :type aspect_band:          osgeo.gdal.Band
+    :param dtm_nodata:          DTM nodata value
+    :type dtm_nodata:           float
+    :param slope_nodata:        slope nodata value
+    :type slope_nodata:         float
+    :param aspect_nodata:       aspect nodata value
+    :type aspect_nodata:        float
+    :param global_max_steps:    maximum walk length in pixels
+    :type global_max_steps:     int
+    :param margin:              tile halo in rows (global_max_steps + 1)
+    :type margin:               int
+    """
     dtm_ds: Any
     slope_ds: Any
     aspect_ds: Any
@@ -49,11 +83,34 @@ class TerrainContext(GridContext):
     margin: int
 
 
-def build_terrain_context(dtm_path, slope_path, aspect_path, tile_rows, max_strip_distance_m):
-    """Open the three working rasters, verify they share a grid, and
-    derive every shared quantity the pipeline steps rely on. The open
-    datasets are kept alive inside the returned TerrainContext so the
-    bands stay valid for the whole run."""
+def build_terrain_context(
+        dtm_path: str,
+        slope_path: str,
+        aspect_path: str,
+        tile_rows: int,
+        max_strip_distance_m: float,
+    ) -> TerrainContext:
+    """
+    Function to open the three working rasters, check that they share a grid, and derive every
+    shared quantity the pipeline steps rely on. The open datasets are kept inside the returned
+    context so the bands stay valid for the whole run.
+
+    :param dtm_path:                DTM raster
+    :type dtm_path:                 str
+    :param slope_path:              slope raster (degrees)
+    :type slope_path:               str
+    :param aspect_path:             aspect raster (degrees, 0 = N)
+    :type aspect_path:              str
+    :param tile_rows:               rows per processing tile
+    :type tile_rows:                int
+    :param max_strip_distance_m:    longest downslope walk in m; sets the tile halo
+    :type max_strip_distance_m:     float
+
+    :return:                        terrain context
+    :rtype:                         TerrainContext
+
+    :raises RuntimeError:           if the rasters are not aligned
+    """
     dtm_ds = gdal.Open(dtm_path)
     slope_ds = gdal.Open(slope_path)
     aspect_ds = gdal.Open(aspect_path)
@@ -84,40 +141,34 @@ def build_terrain_context(dtm_path, slope_path, aspect_path, tile_rows, max_stri
     )
 
 
-# Previous name for the same call, kept so nothing else in the repo breaks
-# on the rename. Prefer build_terrain_context in new code.
-build_grid_context = build_terrain_context
+# NOTE: the old alias ``build_grid_context = build_terrain_context`` was removed here because it
+# shadowed ``jaeckpy.geo.raster.build_grid_context`` (a different function). Use
+# build_terrain_context for terrain rasters and raster.build_grid_context for a single raster.
 
 
 # ----------------------------------------------------------------------
 # Slope / aspect derivation.
 # ----------------------------------------------------------------------
 def derive_from_dtm(
-            dtm_path, 
-            out_path, 
-            processing, 
-            computeEdges=False
-        ):
+        dtm_path: str,
+        out_path: str,
+        processing: str,
+        computeEdges: bool = False,
+    ) -> None:
     """
-    gdal.DEMProcessing wrapper: processing is 'slope', 'aspect',
-    'hillshade', 'roughness', ...
-    Saves the output raster to out_path rather than returning a dataset, and raises RuntimeError if the processing fails.
-    
-    Parameters
-    ----------
-    dtm_path : str
-        Path to the input DTM raster.
-    out_path : str
-        Path to the output raster.
-    processing : str
-        The type of processing to perform ('slope', 'aspect', etc.).
-    computeEdges : bool, optional
-        Whether to compute edges (default is False).
+    Function to derive a raster from a DTM with ``gdal.DEMProcessing`` and save it to `out_path`.
+    An existing output file is overwritten.
 
-    Raises
-    ------
-    RuntimeError
-        If gdal.DEMProcessing fails to create the output raster.
+    :param dtm_path:        input DTM
+    :type dtm_path:         str
+    :param out_path:        output raster
+    :type out_path:         str
+    :param processing:      "slope", "aspect", "hillshade", "roughness", ...
+    :type processing:       str
+    :param computeEdges:    whether to compute values at the raster edges (default: False)
+    :type computeEdges:     bool
+
+    :raises RuntimeError:   if gdal.DEMProcessing fails
     """
     if os.path.exists(out_path):
         os.remove(out_path)
@@ -127,13 +178,28 @@ def derive_from_dtm(
     ds = None
 
 
-def mask_derived_by_dtm(derived_path, dtm_path, out_nodata=-9999.0,
-                        tile_rows=1024, dilate_border=True):
-    """Force a slope/aspect raster to nodata wherever the DTM is invalid, so
-    the two share one nodata footprint.
+def mask_derived_by_dtm(
+        derived_path: str,
+        dtm_path: str,
+        out_nodata: float = -9999.0,
+        tile_rows: int = 1024,
+        dilate_border: bool = True,
+    ) -> None:
+    """
+    Function to set a slope/aspect raster to nodata wherever the DTM is invalid, so the two share
+    one nodata footprint. Naming wrapper around ``jaeckpy.geo.raster.mask_raster_by_reference``.
 
-    Naming wrapper around raster_utils.mask_raster_by_reference -- the
-    operation itself has nothing DTM-specific about it."""
+    :param derived_path:    slope/aspect raster to modify in place
+    :type derived_path:     str
+    :param dtm_path:        DTM
+    :type dtm_path:         str
+    :param out_nodata:      nodata value (default: -9999.0)
+    :type out_nodata:       float
+    :param tile_rows:       rows processed per block (default: 1024)
+    :type tile_rows:        int
+    :param dilate_border:   grow the invalid area by one pixel (default: True)
+    :type dilate_border:    bool
+    """
     return mask_raster_by_reference(derived_path, dtm_path, out_nodata=out_nodata,
                                     tile_rows=tile_rows, dilate_border=dilate_border)
 
@@ -141,13 +207,41 @@ def mask_derived_by_dtm(derived_path, dtm_path, out_nodata=-9999.0,
 # ----------------------------------------------------------------------
 # Directional walker primitives (shared by bridging and strip growth).
 # ----------------------------------------------------------------------
-def aspect_to_direction_index(aspect_deg_array):
+def aspect_to_direction_index(aspect_deg_array: np.ndarray) -> np.ndarray:
+    """
+    Function to convert aspect in degrees to the nearest of the 8 directions in ``DIRECTIONS``.
+
+    :param aspect_deg_array:    aspect in degrees (0 = N, clockwise)
+    :type aspect_deg_array:     numpy.ndarray
+
+    :return:                    direction indices 0-7
+    :rtype:                     numpy.ndarray of int8
+    """
     return (np.round(aspect_deg_array / 45.0).astype(np.int32) % 8).astype(np.int8)
 
 
-def shift_array(arr, d_row, d_col, fill_value=False):
-    """arr shifted by (d_row, d_col) via slicing only -- no index arrays,
-    so this stays cheap regardless of tile size."""
+def shift_array(
+        arr: np.ndarray,
+        d_row: int,
+        d_col: int,
+        fill_value: Any = False,
+    ) -> np.ndarray:
+    """
+    Function to shift a 2D array by (d_row, d_col) using slicing only (no index arrays, so it
+    stays cheap regardless of tile size).
+
+    :param arr:         2D array
+    :type arr:          numpy.ndarray
+    :param d_row:       row shift
+    :type d_row:        int
+    :param d_col:       column shift
+    :type d_col:        int
+    :param fill_value:  value for cells shifted in from outside (default: False)
+    :type fill_value:   Any
+
+    :return:            shifted array
+    :rtype:             numpy.ndarray
+    """
     out = np.full_like(arr, fill_value)
     src_row_start, src_row_end = max(0, -d_row), arr.shape[0] - max(0, d_row)
     dst_row_start, dst_row_end = max(0, d_row), arr.shape[0] - max(0, -d_row)
@@ -160,9 +254,22 @@ def shift_array(arr, d_row, d_col, fill_value=False):
     return out
 
 
-def neighbour_in_own_direction(value_mask, direction_indices):
-    """value_mask looked up at each pixel's own downslope neighbour, via
-    8 cheap boolean-array shifts instead of full-tile index arrays."""
+def neighbour_in_own_direction(
+        value_mask: np.ndarray,
+        direction_indices: np.ndarray,
+    ) -> np.ndarray:
+    """
+    Function to look up a boolean mask at each pixel's own downslope neighbour, using 8 cheap
+    array shifts instead of full-tile index arrays.
+
+    :param value_mask:          boolean mask
+    :type value_mask:           numpy.ndarray
+    :param direction_indices:   direction index per pixel (see :func:`aspect_to_direction_index`)
+    :type direction_indices:    numpy.ndarray
+
+    :return:                    mask value of each pixel's neighbour in its own direction
+    :rtype:                     numpy.ndarray of bool
+    """
     result = np.zeros(value_mask.shape, dtype=bool)
     for d in range(8):
         shifted = shift_array(value_mask, int(DIR_ROW[d]), int(DIR_COL[d]), fill_value=False)
@@ -172,40 +279,59 @@ def neighbour_in_own_direction(value_mask, direction_indices):
     return result
 
 
-def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_size, x_size,
-                   max_steps, on_advance, initial_active=None, climb_tolerance_m=0.0,
-                   direction_grid=None):
-    """Step outward from (start_rows, start_cols) one pixel at a time
-    along each walk's own direction_indices, for up to max_steps steps.
-    A walk stops on its own once it would leave the tile or step uphill
-    (or onto nodata elevation).
+def walk_downslope(
+        start_rows: np.ndarray,
+        start_cols: np.ndarray,
+        direction_indices: np.ndarray,
+        dtm_tile: np.ndarray,
+        tile_y_size: int,
+        x_size: int,
+        max_steps: int,
+        on_advance: Callable[[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray], Optional[np.ndarray]],
+        initial_active: Optional[np.ndarray] = None,
+        climb_tolerance_m: float = 0.0,
+        direction_grid: Optional[np.ndarray] = None,
+    ) -> None:
+    """
+    Function to step outward from (start_rows, start_cols) one pixel at a time along each walk's
+    own direction, for up to `max_steps` steps. A walk stops by itself when it would leave the
+    tile or step uphill (or onto nodata elevation).
 
-    on_advance(step, idx, next_rows, next_cols, next_elev) is called
-    once per step with the walks that successfully advanced this step
-    (idx are positions into the original start_rows/start_cols arrays).
-    It should apply its own side effects (write to an output mask,
-    record history, etc.) and return a boolean mask, aligned with idx,
-    marking which of those walks should stop *after* this step (e.g.
-    reached a target, exhausted a per-walk step budget). Return None if
-    nothing should stop early beyond the generic bounds/uphill checks.
+    ``on_advance(step, idx, next_rows, next_cols, next_elev)`` is called once per step with the
+    walks that advanced (`idx` are positions in the start arrays). It applies its own side
+    effects (write to an output mask, record history, ...) and returns a boolean mask aligned
+    with `idx` marking walks that should stop after this step (e.g. reached a target or used up
+    a per-walk budget), or None.
 
-    direction_grid selects how a walk is steered. Left as None, each walk keeps
-    the direction it started with, so its path is a straight ray in one of the
-    eight compass directions -- fine over the short distances the strip growth
-    covers. Pass a full-tile grid of direction indices (aspect_to_direction_index
-    applied to the aspect tile) and the direction is instead re-read at every
-    cell the walk enters, so the path follows the terrain and curves around
-    spurs. That costs about 1.5x per step and matters as soon as a walk runs
-    far enough for the fall line to bend. Cells where aspect is nodata yield an
-    arbitrary index; walks entering them are caught by the elevation check
-    instead, provided slope/aspect share the DTM's nodata footprint.
+    Steering: with `direction_grid` None each walk keeps its start direction, so its path is a
+    straight ray in one of the 8 compass directions (fine over short distances). Pass a full-tile
+    grid of direction indices to re-read the direction at every cell entered, so the path follows
+    the terrain around spurs (about 1.5x the cost per step).
 
-    climb_tolerance_m lets a walk climb over small obstacles instead of
-    stopping at the first rise: a step is allowed while the next cell sits no
-    more than that far above the *lowest* elevation the walk has reached, so
-    the budget is consumed by real climbing rather than by repeatedly
-    re-crossing the same bump. 0.0 (the default) stops at any rise, which is
-    the original behaviour.
+    :param start_rows:          start rows (tile coordinates)
+    :type start_rows:           numpy.ndarray of int
+    :param start_cols:          start columns
+    :type start_cols:           numpy.ndarray of int
+    :param direction_indices:   direction index per walk
+    :type direction_indices:    numpy.ndarray of int
+    :param dtm_tile:            elevations of the tile (NaN = nodata)
+    :type dtm_tile:             numpy.ndarray
+    :param tile_y_size:         tile height in rows
+    :type tile_y_size:          int
+    :param x_size:              tile width in columns
+    :type x_size:               int
+    :param max_steps:           maximum number of steps
+    :type max_steps:            int
+    :param on_advance:          callback, see above
+    :type on_advance:           Callable
+    :param initial_active:      which walks start active (default: None, all)
+    :type initial_active:       numpy.ndarray of bool
+    :param climb_tolerance_m:   allowed rise above the lowest elevation the walk has reached, so
+                                walks can cross small obstacles; 0 stops at any rise (default: 0.0)
+    :type climb_tolerance_m:    float
+    :param direction_grid:      full-tile direction indices for terrain-following walks
+                                (default: None, straight rays)
+    :type direction_grid:       numpy.ndarray of int
     """
     if direction_grid is not None:
         direction_indices = direction_indices.copy()   # updated in place below
@@ -258,9 +384,28 @@ def walk_downslope(start_rows, start_cols, direction_indices, dtm_tile, tile_y_s
 # ----------------------------------------------------------------------
 # Aspect-derived polygon measure.
 # ----------------------------------------------------------------------
-def polygon_downslope_length_m(geom, aspect_band, nodata, ctx):
-    """Circular-mean aspect of geom's pixels, and how far geom's own
-    vertices span when projected onto that direction."""
+def polygon_downslope_length_m(
+        geom: BaseGeometry,
+        aspect_band: gdal.Band,
+        nodata: Optional[float],
+        ctx: Any,
+    ) -> Optional[float]:
+    """
+    Function to measure how far a polygon extends along its mean downslope direction: the
+    circular-mean aspect of its pixels, and the span of its vertices projected onto that direction.
+
+    :param geom:                polygon
+    :type geom:                 shapely.geometry.base.BaseGeometry
+    :param aspect_band:         aspect band
+    :type aspect_band:          osgeo.gdal.Band
+    :param nodata:              aspect nodata value
+    :type nodata:               float
+    :param ctx:                 grid or terrain context
+    :type ctx:                  jaeckpy.geo.raster.GridContext
+
+    :return:                    downslope length in m, or None without valid aspect pixels
+    :rtype:                     float
+    """
     vals = polygon_zonal_values(geom, aspect_band, nodata, ctx)
     if vals is None:
         return None
@@ -281,12 +426,32 @@ def polygon_downslope_length_m(geom, aspect_band, nodata, ctx):
 # Bridging step -- reconnect terrace-broken slopes across small
 # downslope gaps. Whole-step function; pass a TerrainContext.
 # ----------------------------------------------------------------------
-def bridge_steep_mask(input_mask_path, output_mask_path, length_tif_path, bridge_distance_m, ctx):
-    """Read a binary steep mask and, from every steep pixel whose
-    downslope neighbour isn't steep, walk downslope up to
-    bridge_distance_m; a steep pixel reached again within that distance
-    gets every crossed pixel added as a bridge. Returns
-    (total_steep, total_bridge)."""
+def bridge_steep_mask(
+        input_mask_path: str,
+        output_mask_path: str,
+        length_tif_path: str,
+        bridge_distance_m: float,
+        ctx: TerrainContext,
+    ) -> Tuple[int, int]:
+    """
+    Function to reconnect terrace-broken slopes across small downslope gaps: from every steep
+    pixel whose downslope neighbour is not steep, walk downslope up to `bridge_distance_m`; if a
+    steep pixel is reached again within that distance, every crossed pixel becomes a bridge.
+
+    :param input_mask_path:     binary steep-area mask
+    :type input_mask_path:      str
+    :param output_mask_path:    output mask (steep + bridges)
+    :type output_mask_path:     str
+    :param length_tif_path:     output raster with the bridge length in m per bridge pixel
+    :type length_tif_path:      str
+    :param bridge_distance_m:   longest gap to bridge in m
+    :type bridge_distance_m:    float
+    :param ctx:                 terrain context
+    :type ctx:                  TerrainContext
+
+    :return:                    number of steep pixels and number of bridge pixels
+    :rtype:                     tuple of int
+    """
     from tqdm import tqdm
 
     avg_pixel_size = ctx.avg_pixel_size

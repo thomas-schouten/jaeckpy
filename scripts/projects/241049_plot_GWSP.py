@@ -4,7 +4,8 @@ import matplotlib.gridspec as gridspec
 import pandas as pd
 import numpy as np
 import cmcrameri as cmc
-from gw_data import GroundwaterData
+import jaeckpy as jp
+from jaeckpy.gwdata import GroundwaterData, stacked_fig, pump_volume_timeseries, plot_pump_volumes
 
 # Set font type to myriad pro, and font size to 9
 plt.rcParams["font.family"] = "Myriad Pro"
@@ -24,50 +25,11 @@ GWData.load_loggers(path + r"\Logger\Rohdaten", GWData.well_names())
 pump_data = pd.read_excel(path + r"\241049 GWSP Messungen1.xlsx", sheet_name="Pumpvolumen")
 # %%
 # Calculate the pump volumes over time and plot them as a stacked area chart
-# Get every breakpoint in the whole dataset
-all_times = sorted(set(pump_data['Start'].tolist() + pump_data['End'].tolist()))
-
-# Define dense time grid: 50 points between each consecutive pair
-t_grid = []
-for i in range(len(all_times) - 1):
-    t_grid += list(pd.date_range(all_times[i], all_times[i+1], periods=50))
-t_grid = sorted(set(t_grid))
-
-# Look up what Pumpstelle is pumping how much at time t?
-def volume_at(t, ps):
-    for _, row in pump_data[pump_data['Pumpstelle'] == ps].iterrows():
-        if row['Start'] <= t < row['End']:
-            return row['Volumen']
-    return 0
-
-# Every pumpstelle has a volume time series over the dense time grid
-pumpstellen = pump_data['Pumpstelle'].unique()
+t_grid, volumes = pump_volume_timeseries(pump_data)
+pumpstellen = list(volumes)
 pump_colours = plt.get_cmap("cmc.roma")(np.linspace(0, 1, len(pumpstellen)))
-volumes = {ps: np.array([volume_at(t, ps) for t in t_grid]) for ps in pumpstellen}
 
 # %%
-# Convert cm to in
-CM = 1/2.54
-
-def stacked_fig(width_cm, panel_heights_cm, gap_cm=0.6,
-                left_cm=1.8, right_cm=0.9, top_cm=0.4, bottom_cm=1.3):
-    """Stack axes with heights fixed in centimetres, independent of figure size."""
-    n = len(panel_heights_cm)
-    height_cm = top_cm + sum(panel_heights_cm) + gap_cm*(n-1) + bottom_cm
-    fig = plt.figure(figsize=(width_cm*CM, height_cm*CM))
-    axes, y = [], height_cm - top_cm
-    for h in panel_heights_cm:
-        y -= h
-        axes.append(fig.add_axes([
-            left_cm/width_cm,
-            y/height_cm,
-            (width_cm - left_cm - right_cm)/width_cm,
-            h/height_cm,
-        ]))
-        y -= gap_cm
-    return fig, axes
-
-
 # Panel geometry, shared by both figures
 WIDTH_CM = 15
 H_GW_CM = 7.3     # groundwater panel — identical in both plots
@@ -108,14 +70,9 @@ ax1.legend(loc="upper right")
 ax1.set_ylim(405.75, 408)
 ax1.set_xticklabels([])
 
-bottom = np.zeros(len(t_grid))
-for ps, color in zip(pumpstellen, pump_colours):
-    top = bottom + volumes[ps]
-    ax2.fill_between(t_grid, bottom, top, step='pre', color=color, label=ps)
-    bottom = top
+plot_pump_volumes(ax2, t_grid, volumes, colors=pump_colours)
 
 # ax2.set_title("Pumpvolumen")
-ax2.set_ylabel("Pumpvolumen [l/min]")
 ax2.set_xlabel("Datum und Uhrzeit")
 ax2.legend(loc='lower right')
 

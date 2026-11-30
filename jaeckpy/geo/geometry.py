@@ -1,17 +1,12 @@
 """
-geom_utils -- polygon geometry primitives, gap-closing and simplification.
+Polygon geometry primitives, gap-closing and simplification (pure shapely, no GDAL).
 
-Leaf module of the package: pure shapely, no GDAL, and it imports nothing
-else of ours. That is what keeps the dependency graph one-way:
+This is the leaf module of ``jaeckpy.geo``: it imports nothing else of ours, which
+keeps the dependency graph one-way::
 
-    geom_utils  <-  raster_utils  <-  dtm_utils
-    pipeline_utils                     (independent of all three)
-    digitise_hangmuren.py              (orchestration; imports all four)
-
-The low-level primitives at the top (make_valid, dissolve_geoms,
-split_into_parts, remove_holes, collect_vertices) used to live in
-dtm_utils, which meant geom_utils imported *up* into a GDAL module to get
-them even though none of them has ever touched a raster. They belong here.
+    geometry  <-  raster  <-  terrain
+    pipeline                            (independent of all three)
+    scripts/hangmuren/*.py              (orchestration; imports all four)
 
 The one non-obvious routine is simplify_flush_to_source: simplifying a
 polygon on its own can pull its boundary away from the neighbouring
@@ -20,9 +15,13 @@ function simplifies while guaranteeing the result stays flush against a
 given source polygon set (no gap).
 """
 
+# Standard libraries
 import logging
+from typing import Any, List, Optional, Sequence, Tuple
 
-from shapely.geometry import Polygon, MultiPolygon, box
+# Third-party libraries
+from shapely.geometry import Polygon, MultiPolygon
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 try:
@@ -33,21 +32,49 @@ except ImportError:  # shapely < 2.0
 
 log = logging.getLogger("downslope_strip.geom")
 
+# Type aliases
+Geom = BaseGeometry
+
 
 # ----------------------------------------------------------------------
 # Primitives.
 # ----------------------------------------------------------------------
-def make_valid(geom):
+def make_valid(geom: Geom) -> Geom:
+    """
+    Function to repair an invalid geometry (``shapely.make_valid``, or ``buffer(0)`` on shapely < 2).
+
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+
+    :return:            the geometry itself if valid, else a repaired copy
+    :rtype:             shapely.geometry.base.BaseGeometry
+    """
     return geom if geom.is_valid else _shapely_make_valid(geom)
 
 
-def dissolve_geoms(geoms):
-    """Union any mix of Polygon/MultiPolygon shapely geometries."""
+def dissolve_geoms(geoms: Sequence[Geom]) -> Geom:
+    """
+    Function to union any mix of Polygon/MultiPolygon geometries.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+
+    :return:            union
+    :rtype:             shapely.geometry.base.BaseGeometry
+    """
     return unary_union(geoms)
 
 
-def split_into_parts(geom):
-    """Split a (Multi)Polygon into a list of Polygon geometries."""
+def split_into_parts(geom: Geom) -> List[Geom]:
+    """
+    Function to split a (Multi)Polygon into single parts.
+
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+
+    :return:            parts; empty for an empty geometry, [geom] for anything that is not a MultiPolygon
+    :rtype:             list of shapely.geometry.Polygon
+    """
     if geom.is_empty:
         return []
     if geom.geom_type == "MultiPolygon":
@@ -57,8 +84,16 @@ def split_into_parts(geom):
     return [geom]
 
 
-def remove_holes(geom):
-    """Drop all interior rings from a Polygon or MultiPolygon."""
+def remove_holes(geom: Geom) -> Geom:
+    """
+    Function to drop all interior rings from a Polygon or MultiPolygon.
+
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+
+    :return:            geometry without holes (other geometry types unchanged)
+    :rtype:             shapely.geometry.base.BaseGeometry
+    """
     if geom.geom_type == "Polygon":
         return Polygon(geom.exterior)
     elif geom.geom_type == "MultiPolygon":
@@ -66,8 +101,16 @@ def remove_holes(geom):
     return geom
 
 
-def collect_vertices(geom):
-    """Flatten all vertex coordinates out of a Polygon/MultiPolygon."""
+def collect_vertices(geom: Geom) -> List[Tuple[float, ...]]:
+    """
+    Function to collect all vertex coordinates of a Polygon/MultiPolygon (exterior and interior rings).
+
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+
+    :return:            vertex coordinates
+    :rtype:             list of tuple
+    """
     coords = []
     if geom.geom_type == "Polygon":
         coords.extend(geom.exterior.coords)
@@ -79,28 +122,57 @@ def collect_vertices(geom):
     return coords
 
 
-def count_vertices(geoms):
-    """Total vertex count across a list of geometries -- the before/after
-    number the simplify steps log."""
+def count_vertices(geoms: Sequence[Geom]) -> int:
+    """
+    Function to count the vertices of a list of geometries (the before/after number the
+    simplification steps log).
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+
+    :return:            total number of vertices
+    :rtype:             int
+    """
     return sum(len(collect_vertices(g)) for g in geoms)
 
 
-def morphological_open(geom, min_width):
-    """Erode by min_width/2 then dilate back: deletes spikes and slivers
-    narrower than min_width, leaving the bulk of the shape intact. Rounds
-    convex corners by ~min_width/2.
+def morphological_open(
+        geom: Geom,
+        min_width: float,
+    ) -> Geom:
+    """
+    Function to erode by min_width/2 and dilate back: deletes spikes and slivers narrower than
+    `min_width`, leaving the bulk of the shape intact. Rounds convex corners by ~min_width/2.
 
-    Shared by remove_spikes() and the spike_min_width branch of
-    simplify_polygons(), which each used to inline this buffer pair."""
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+    :param min_width:   width in m below which parts are removed; 0 or None is a no-op
+    :type min_width:    float
+
+    :return:            opened geometry
+    :rtype:             shapely.geometry.base.BaseGeometry
+    """
     if not min_width:
         return geom
     r = min_width / 2.0
     return make_valid(geom.buffer(-r).buffer(r))
 
 
-def morphological_close(geom, distance):
-    """Dilate by distance/2 then erode back: bridges gaps up to `distance`
-    wide. Shared by close_gaps() and simplify_flush_to_source()."""
+def morphological_close(
+        geom: Geom,
+        distance: float,
+    ) -> Geom:
+    """
+    Function to dilate by distance/2 and erode back: bridges gaps up to `distance` wide.
+
+    :param geom:        geometry
+    :type geom:         shapely.geometry.base.BaseGeometry
+    :param distance:    maximum gap width in m; 0 or None is a no-op
+    :type distance:     float
+
+    :return:            closed geometry
+    :rtype:             shapely.geometry.base.BaseGeometry
+    """
     if not distance:
         return geom
     d = distance / 2.0
@@ -110,10 +182,22 @@ def morphological_close(geom, distance):
 # ----------------------------------------------------------------------
 # Cleanup families.
 # ----------------------------------------------------------------------
-def buffer_geoms(geoms, distance):
-    """Buffer each geometry outward (or inward, if distance < 0), keep it valid,
-    and split any resulting multipart back into single polygons. distance == 0
-    is a no-op pass-through. Returns a flat list of polygons."""
+def buffer_geoms(
+        geoms: Sequence[Geom],
+        distance: float,
+    ) -> List[Geom]:
+    """
+    Function to buffer each geometry outward (or inward if distance < 0), keep it valid and
+    split multiparts into single polygons. distance == 0 is a pass-through.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param distance:    buffer distance in m
+    :type distance:     float
+
+    :return:            flat list of polygons
+    :rtype:             list of shapely.geometry.Polygon
+    """
     if not geoms or not distance:
         return list(geoms)
     out = []
@@ -123,21 +207,49 @@ def buffer_geoms(geoms, distance):
     return out
 
 
-def remove_spikes(geoms, min_width):
-    """Morphological opening of the dissolved set: deletes spikes and sliver
-    polygons narrower than min_width while leaving the bulk of each polygon
-    intact. Keep min_width near the width of the spikes you actually want gone,
-    since it also rounds convex corners by ~min_width/2."""
+def remove_spikes(
+        geoms: Sequence[Geom],
+        min_width: float,
+    ) -> List[Geom]:
+    """
+    Function to apply a morphological opening to the dissolved set: deletes spikes and sliver
+    polygons narrower than `min_width` while leaving the bulk of each polygon intact. Keep
+    `min_width` near the width of the spikes you want gone, since it also rounds convex
+    corners by ~min_width/2.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param min_width:   width in m below which parts are removed
+    :type min_width:    float
+
+    :return:            flat list of polygons
+    :rtype:             list of shapely.geometry.Polygon
+    """
     if not geoms:
         return []
     return split_into_parts(morphological_open(dissolve_geoms(geoms), min_width))
 
 
-def simplify_polygons(geoms, tolerance, spike_min_width=0.0):
-    """Douglas-Peucker simplify each geometry (preserving topology), keep it
-    valid, optionally open it to drop spikes/slivers narrower than
-    spike_min_width, and split any resulting multipart into single polygons.
-    Returns a flat list of polygons."""
+def simplify_polygons(
+        geoms: Sequence[Geom],
+        tolerance: float,
+        spike_min_width: float = 0.0,
+    ) -> List[Geom]:
+    """
+    Function to Douglas-Peucker simplify each geometry (preserving topology), keep it valid,
+    optionally open it to drop spikes/slivers narrower than `spike_min_width`, and split
+    multiparts into single polygons.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param tolerance:       simplification tolerance in m
+    :type tolerance:        float
+    :param spike_min_width: width in m below which spikes are removed; 0 to skip (default: 0.0)
+    :type spike_min_width:  float
+
+    :return:                flat list of polygons
+    :rtype:                 list of shapely.geometry.Polygon
+    """
     out = []
     for g in geoms:
         simplified = make_valid(g.simplify(tolerance, preserve_topology=True))
@@ -147,21 +259,40 @@ def simplify_polygons(geoms, tolerance, spike_min_width=0.0):
     return out
 
 
-def close_gaps(geoms, distance):
-    """Symmetric buffer-close: union the geometries, buffer out then back
-    in by distance/2 to bridge gaps up to `distance` wide, and split the
-    result back into single polygons. A general safety net for small
-    gaps between polygons in any direction."""
+def close_gaps(
+        geoms: Sequence[Geom],
+        distance: float,
+    ) -> List[Geom]:
+    """
+    Function to close small gaps between polygons: union, buffer out and back in by distance/2
+    (bridging gaps up to `distance` wide), and split into single polygons. A general safety net
+    for small gaps in any direction.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param distance:    maximum gap width in m
+    :type distance:     float
+
+    :return:            flat list of polygons
+    :rtype:             list of shapely.geometry.Polygon
+    """
     if not geoms:
         return []
     return split_into_parts(morphological_close(dissolve_geoms(geoms), distance))
 
 
-def dissolve_polygons(geoms):
-    """Union touching/overlapping polygons into merged wholes and split the
-    result back into single polygons. Empty-safe. Use this to fold newly
-    created pieces (e.g. enclosed-gap fills) into an existing set so they
-    come out as one polygon rather than sitting on top as separate features."""
+def dissolve_polygons(geoms: Sequence[Geom]) -> List[Geom]:
+    """
+    Function to union touching/overlapping polygons into merged wholes and split the result into
+    single polygons. Use it to fold new pieces (e.g. enclosed-gap fills) into an existing set so
+    they come out as one polygon instead of separate features on top. Empty-safe.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+
+    :return:            flat list of polygons
+    :rtype:             list of shapely.geometry.Polygon
+    """
     if not geoms:
         return []
     return split_into_parts(make_valid(dissolve_geoms(geoms)))
@@ -174,24 +305,43 @@ def dissolve_polygons(geoms):
 dissolve_and_split = dissolve_polygons
 
 
-def simplify_flush_to_source(geoms, source_geoms, simplify_tolerance, gap_close_distance, spike_min_width=0):
-    """Simplify `geoms` while keeping them flush against `source_geoms`
-    (leaving no gap between the two sets).
+def simplify_flush_to_source(
+        geoms: Sequence[Geom],
+        source_geoms: Sequence[Geom],
+        simplify_tolerance: float,
+        gap_close_distance: float,
+        spike_min_width: float = 0,
+    ) -> List[Geom]:
+    """
+    Function to simplify `geoms` while keeping them flush against `source_geoms` (no gap
+    between the two sets).
 
-    Simplifying `geoms` independently can move a boundary shared with
-    `source_geoms` by up to the tolerance, opening a sliver gap. To avoid
-    that:
+    Simplifying `geoms` on their own can move a boundary shared with `source_geoms` by up to
+    the tolerance and open a sliver gap. To avoid that:
 
-        1. simplify the geometries (cheaper outlines, fewer vertices),
-        2. union them with the source areas,
-        3. close any residual gap between the two with a symmetric
-           buffer (up to gap_close_distance wide), then
-        4. subtract the source areas back out.
+    1.  simplify the geometries (cheaper outlines, fewer vertices),
+    2.  union them with the source areas,
+    3.  close any residual gap between the two with a symmetric buffer (up to
+        `gap_close_distance` wide),
+    4.  subtract the source areas back out.
 
-    Step 4 makes the shared edge coincide exactly with the (unsimplified)
-    source boundary, so the two sets stay perfectly adjacent, while the
-    *outer* edges of `geoms` keep the benefit of simplification. Returns
-    a flat list of polygons.
+    Step 4 makes the shared edge coincide exactly with the (unsimplified) source boundary,
+    while the outer edges of `geoms` keep the benefit of simplification.
+
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param source_geoms:        geometries the result must stay flush with
+    :type source_geoms:         list of shapely.geometry.base.BaseGeometry
+    :param simplify_tolerance:  simplification tolerance in m
+    :type simplify_tolerance:   float
+    :param gap_close_distance:  maximum gap width to close in m; 0 to skip
+    :type gap_close_distance:   float
+    :param spike_min_width:     width in m below which spikes are removed when there are no
+                                source geometries; 0 to skip (default: 0)
+    :type spike_min_width:      float
+
+    :return:                    flat list of polygons
+    :rtype:                     list of shapely.geometry.Polygon
     """
     if not geoms:
         return []
@@ -209,14 +359,24 @@ def simplify_flush_to_source(geoms, source_geoms, simplify_tolerance, gap_close_
     return split_into_parts(flush)
 
 
-def enclosed_gap_fills(all_geoms, subtract_geoms=None):
-    """Return a polygon for every area fully enclosed by the union of all_geoms
-    -- i.e. the interior rings (holes) of the dissolved combined layer. These
-    are the gaps that would show up as holes if you dissolved everything into
-    one layer. If subtract_geoms is given, the fills are clipped so they don't
-    overlap it (used to keep the fills clear of the other category). Returns a
-    flat list of polygons; each fill is flush with whatever bounds it, so no
-    new gap is introduced."""
+def enclosed_gap_fills(
+        all_geoms: Sequence[Geom],
+        subtract_geoms: Optional[Sequence[Geom]] = None,
+    ) -> List[Geom]:
+    """
+    Function to return a polygon for every area fully enclosed by the union of `all_geoms`,
+    i.e. the holes that would appear if everything were dissolved into one layer. Each fill
+    is flush with whatever bounds it, so no new gap is introduced.
+
+    :param all_geoms:       geometries
+    :type all_geoms:        list of shapely.geometry.base.BaseGeometry
+    :param subtract_geoms:  geometries the fills must not overlap, e.g. the other category
+                            (default: None)
+    :type subtract_geoms:   list of shapely.geometry.base.BaseGeometry
+
+    :return:                flat list of fill polygons
+    :rtype:                 list of shapely.geometry.Polygon
+    """
     if not all_geoms:
         return []
     union = dissolve_geoms(all_geoms)
@@ -229,9 +389,11 @@ def enclosed_gap_fills(all_geoms, subtract_geoms=None):
     return fills
 
 
-def _sliver_index(geoms):
-    """STRtree over geoms returning positional indices, with a linear-scan
-    fallback for shapely < 2.0 (whose query returns geometries)."""
+def _sliver_index(geoms: Sequence[Geom]) -> Optional[Any]:
+    """
+    Function to build an STRtree over `geoms` that returns positional indices; None for
+    shapely < 2.0 (whose query returns geometries), in which case callers scan linearly.
+    """
     try:
         from shapely.strtree import STRtree
     except ImportError:
@@ -239,30 +401,44 @@ def _sliver_index(geoms):
     try:
         tree = STRtree(geoms)
         probe = tree.query(geoms[0])
-        if len(probe) and not isinstance(probe[0], (int, np.integer if False else int)):
+        if len(probe) and not isinstance(probe[0], int):
             return None                      # shapely 1.x: geometries, not indices
         return tree
     except Exception:
         return None
 
 
-def close_gaps_to_perimeter(geoms, perimeter, distance, only_at_perimeter=True):
-    """Close gaps between the polygons and the outer boundary of `perimeter`.
+def close_gaps_to_perimeter(
+        geoms: Sequence[Geom],
+        perimeter: Optional[Geom],
+        distance: float,
+        only_at_perimeter: bool = True,
+    ) -> List[Geom]:
+    """
+    Function to close gaps between the polygons and the outer boundary of `perimeter`.
 
-    Same semantics as close_gaps, applied to the void rather than to the
-    polygons: any empty area inside `perimeter` that is narrower than
-    `distance` is a sliver, and each sliver is merged into the polygon it
-    shares the longest edge with. Wide-open areas are untouched, so this
-    does not inflate polygons that merely happen to sit near the edge --
-    which a plain buffer toward the boundary would.
+    Same semantics as :func:`close_gaps`, applied to the void instead of the polygons: any
+    empty area inside `perimeter` narrower than `distance` is a sliver, and each sliver is
+    merged into the polygon it shares the longest edge with. Wide open areas are untouched,
+    so polygons that merely sit near the edge are not inflated (which a plain buffer towards
+    the boundary would do). The thin parts of the void are exactly what a morphological
+    opening deletes, so ``void - open(void, distance)`` is the sliver set.
 
-    The void's thin parts are exactly what a morphological opening deletes,
-    so `void - open(void, distance)` is the sliver set.
+    Polygon count and order are preserved, so per-feature attributes (poly_id) stay aligned
+    with the returned list.
 
-    Polygon count and order are preserved, so per-feature attributes
-    (poly_id) stay aligned with the returned list. With
-    only_at_perimeter=True only slivers actually touching the perimeter
-    boundary are filled; interior gaps between polygons are close_gaps' job.
+    :param geoms:       geometries
+    :type geoms:        list of shapely.geometry.base.BaseGeometry
+    :param perimeter:           outer boundary polygon; None returns `geoms` unchanged
+    :type perimeter:            shapely.geometry.Polygon
+    :param distance:            maximum sliver width in m
+    :type distance:             float
+    :param only_at_perimeter:   only fill slivers that touch the perimeter boundary; interior
+                                gaps between polygons are left to :func:`close_gaps` (default: True)
+    :type only_at_perimeter:    bool
+
+    :return:                    polygons in the input order, with slivers merged in
+    :rtype:                     list of shapely.geometry.Polygon
     """
     if not geoms or perimeter is None or not distance:
         return list(geoms)

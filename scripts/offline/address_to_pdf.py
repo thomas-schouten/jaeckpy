@@ -1,6 +1,6 @@
 # %%
 from pathlib import Path
-from utils import render_address_to_pdf
+from jaeckpy.maps.wms_print import render_address_to_pdf
 
 # %%
 AV_LAYERS = [
