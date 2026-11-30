@@ -24,6 +24,8 @@ import logging
 
 from shapely.geometry import Polygon, MultiPolygon, box
 from shapely.ops import unary_union
+from scipy.ndimage import distance_transform_edt
+from skimage.graph import route_through_array
 
 try:
     from shapely.validation import make_valid as _shapely_make_valid
@@ -299,3 +301,68 @@ def close_gaps_to_perimeter(geoms, perimeter, distance, only_at_perimeter=True):
             out[best_i] = make_valid(unary_union([out[best_i], sliver]))
 
     return out
+
+# ----------------------------------------------------------------------
+# Geometrical calculations on polygons
+# ----------------------------------------------------------------------
+
+def _exterior_xy(geom):
+    """Nx2 array of exterior-ring vertices (closing duplicate removed).
+    Works for shapely and OGR polygons."""
+    if hasattr(geom, "exterior") and geom.exterior is not None:          # shapely
+        xy = np.asarray(geom.exterior.coords, dtype=float)
+    elif hasattr(geom, "GetGeometryRef"):                               # OGR
+        ring = geom.GetGeometryRef(0)
+        xy = np.array([ring.GetPoint_2D(i) for i in range(ring.GetPointCount())], float)
+    else:
+        raise TypeError(f"cannot extract vertices from {type(geom)}")
+    if len(xy) > 1 and np.allclose(xy[0], xy[-1]):
+        xy = xy[:-1]
+    return xy[:, :2]
+
+
+def _longest_run(mask):
+    """Indices of the longest circular run of True (starting after a False)."""
+    n = len(mask)
+    if not mask.any():
+        return []
+    if mask.all():
+        return list(range(n))
+    start = int(np.argmin(mask))                       # a guaranteed False
+    best, cur = [], []
+    for k in range(n):
+        idx = (start + k) % n
+        if mask[idx]:
+            cur.append(idx)
+        else:
+            best, cur = (cur if len(cur) > len(best) else best), []
+    return cur if len(cur) > len(best) else best
+
+
+def _centerline_len_3d(mask, sub, sub_gt, p_top, p_bot, nodata):
+    """3-D length of the medial-axis geodesic from p_top to p_bot inside mask."""
+    edt = distance_transform_edt(mask)
+    cost = (edt.max() - edt) + 1.0                     # cheap = central
+    cost[~mask] = 1e6
+    rc = np.argwhere(mask)
+
+    def snap(pt):
+        c = (pt[0] - sub_gt[0]) / sub_gt[1] - 0.5
+        r = (pt[1] - sub_gt[3]) / sub_gt[5] - 0.5
+        j = np.argmin((rc[:, 0] - r) ** 2 + (rc[:, 1] - c) ** 2)
+        return tuple(rc[j])
+
+    try:
+        path, _ = route_through_array(cost, snap(p_top), snap(p_bot),
+                                      fully_connected=True, geometric=True)
+    except ValueError:
+        return None
+    path = np.asarray(path)
+    px = sub_gt[0] + (path[:, 1] + 0.5) * sub_gt[1]
+    py = sub_gt[3] + (path[:, 0] + 0.5) * sub_gt[5]
+    pz = sub[path[:, 0], path[:, 1]].astype(float)
+    if nodata is not None:
+        pz[pz == nodata] = np.nan
+    seg = np.sqrt(np.diff(px) ** 2 + np.diff(py) ** 2
+                  + np.nan_to_num(np.diff(pz)) ** 2)
+    return float(seg.sum())

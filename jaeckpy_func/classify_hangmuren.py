@@ -33,8 +33,8 @@ import geopandas as gpd
 import matplotlib.pyplot as plt
 from osgeo import gdal
 from shapely.geometry import box
-from typing import List, Tuple, Union, ArrayLike
-from 
+from typing import List, Tuple, Union
+from numpy.typing import ArrayLike
 
 from dtm_utils import aspect_to_direction_index, walk_downslope
 from geom_utils import split_into_parts, make_valid, dissolve_geoms
@@ -47,7 +47,7 @@ log = logging.getLogger("classify")
 # --- paths ------------------------------------------------------------
 BASE = r"/Users/thomas/Documents/_Jaeckli/241023 Revision GK Greifensee/"
 
-SOURCE_GPKG  = os.path.join(BASE, "Hangmuren_Greifensee", "Hangmuren_Greifensee.gpkg")
+SOURCE_GPKG  = os.path.join(BASE, "Hangmuren_Greifensee", "Hangmuren_Greifensee_v2.gpkg")
 STREAMS_FILE = os.path.join(BASE, "Fluesse", "ZH_Oeffentliche_Fliesgewaesser_2023.tif")
 FOREST_FILE  = os.path.join(BASE, "swissTLM3d", "waelder.shp")
 POINTS_FILE  = os.path.join(BASE, "Phaenomene", "KdP.gpkg")
@@ -57,7 +57,7 @@ DTM_FILE    = os.path.join(BASE, "downslope_strip_scratch", "resampled_dtm.tif")
 ASPECT_FILE = os.path.join(BASE, "downslope_strip_scratch", "resampled_aspect.tif")
 
 CKPT_DIR = os.path.join(BASE, "classify_checkpoints")
-OUT_GPKG = os.path.join(BASE, "Hangmuren_classified.gpkg")
+OUT_GPKG = os.path.join(BASE, "Hangmuren_classified_v2.gpkg")
 os.makedirs(CKPT_DIR, exist_ok=True)
 
 # --- resume control ---------------------------------------------------
@@ -70,8 +70,8 @@ START_STEP = 1
 # so both layers share the same key column.
 PARENT_ID_COL = "poly_id"
 CATEGORY_COL  = "Kategorie"
-CAT_AG = "Ausloesungsgebiet"
-CAT_AS = "Auslaufstreifen"
+CAT_AG = "release_area"
+CAT_AS = "runout_strip"
 
 # --- STEP 2 (forest) --------------------------------------------------
 MIN_PART_AREA_M2 = 50.0        # drop split slivers smaller than this
@@ -99,10 +99,8 @@ PLOT_YLIM = (1246000, 1247000)
 FOREST_CMAP = {True: "#2e7d32", False: "#c8a25a"}                      
 IK_CMAP = {0: "#d0d0d0", 1: "#ffd24d", 2: "#e8802b", 3: "#c62828"} 
 
-
 def ckpt(step, name):
     return os.path.join(CKPT_DIR, f"step{step}_{name}.gpkg")
-
 
 # %%
 # ======================================================================
@@ -401,7 +399,7 @@ if START_STEP <= 2:
     layer_union = make_valid(dissolve_geoms(forest.geometry.values))
 
     # --- AG parts, each with a unique ag_uid ---
-    ag_parts = split_layer_on_forest(ag, layer_union, CRS)
+    ag_parts = split_layer_on_layer(ag, layer_union, CRS)
     ag_parts.insert(0, "ag_uid", np.arange(1, len(ag_parts) + 1))
     log.info("  AG %d -> %d parts (%d forest, %d non-forest)",
              len(ag), len(ag_parts),

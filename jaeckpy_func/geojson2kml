@@ -1,0 +1,119 @@
+# # Polygon GeoJSON → Centroid KML
+# Reads a GeoJSON of polygons, computes centroids, and writes a KML where each
+# point carries **all** the original feature attributes (as KML ExtendedData).
+#
+# Requirements:
+#   pip install geopandas simplekml
+#
+# Notes on accuracy: centroids computed directly in EPSG:4326 (lon/lat degrees)
+# are geometrically distorted. This script reprojects to an equal-area CRS to
+# compute the centroid, then converts back to WGS84 for the KML.
+
+# %%
+import os
+from pathlib import Path
+
+import geopandas as gpd
+import pandas as pd
+import simplekml
+
+# %%
+# ---- Config ---------------------------------------------------------------
+PATH = "/Users/thomas/Documents/_Jaeckli/260036 Revison GK rechtes Zürichseeufer"
+INPUT_GEOJSON = os.path.join(PATH, "POIs_Workshop_20260907.geojson")          # path to your polygon GeoJSON
+OUTPUT_KML = os.path.join(PATH, "POIs_Workshop_20260907.kml")             # output KML path
+
+# Column to use as the KML placemark <name>. Set to None to auto-pick / index.
+NAME_FIELD = "Notiz"
+
+# Equal-area CRS used only for centroid math. Default is LV95 / Swiss coordinate system (EPSG:2056) 
+# For a single region, a local projected CRS gives even better results.
+EQUAL_AREA_CRS = "EPSG:2056"
+# ---------------------------------------------------------------------------
+
+# %%
+# Load the GeoJSON
+gdf = gpd.read_file(INPUT_GEOJSON)
+
+# GeoJSON is WGS84 by convention; set it if the file didn't declare a CRS.
+if gdf.crs is None:
+    gdf = gdf.set_crs("EPSG:4326")
+
+print(f"Loaded {len(gdf)} features")
+print(f"Geometry types: {sorted(gdf.geom_type.unique())}")
+print(f"Attribute columns: {[c for c in gdf.columns if c != 'geometry']}")
+gdf.head()
+
+# %%
+# Compute centroids accurately:
+#   1) remember original geographic CRS
+#   2) project to equal-area, take centroid
+#   3) project centroids back to WGS84 (KML must be lon/lat)
+geographic_crs = gdf.crs
+
+centroids_ea = gdf.to_crs(EQUAL_AREA_CRS).geometry.centroid
+centroids_wgs84 = centroids_ea.to_crs("EPSG:4326")
+
+# Build a GeoDataFrame of centroids that keeps every original attribute.
+attrs = gdf.drop(columns="geometry").reset_index(drop=True)
+cent_gdf = gpd.GeoDataFrame(
+    attrs,
+    geometry=centroids_wgs84.reset_index(drop=True),
+    crs="EPSG:4326",
+)
+
+print(f"Computed {len(cent_gdf)} centroids")
+cent_gdf.head()
+
+# %%
+# Decide which field becomes the placemark name.
+attr_cols = [c for c in cent_gdf.columns if c != "geometry"]
+
+if NAME_FIELD and NAME_FIELD in cent_gdf.columns:
+    name_col = NAME_FIELD
+else:
+    # Auto-pick a sensible name column if present, else fall back to index.
+    preferred = ["name", "Name", "NAME", "id", "ID", "title", "label"]
+    name_col = next((c for c in preferred if c in cent_gdf.columns), None)
+
+print(f"Using name field: {name_col or '(row index)'}")
+
+# %%
+# Write KML with all attributes attached as ExtendedData.
+def to_kml_value(val):
+    """KML ExtendedData wants plain strings; normalize NaN/None to empty."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    return str(val)
+
+
+kml = simplekml.Kml()
+
+for idx, row in cent_gdf.iterrows():
+    pt = row.geometry
+    if pt is None or pt.is_empty:
+        continue  # skip features whose centroid couldn't be computed
+
+    placemark_name = to_kml_value(row[name_col]) if name_col else f"Feature {idx}"
+
+    p = kml.newpoint(name=placemark_name, coords=[(pt.x, pt.y)])
+
+    # Attach every original attribute so no information is lost.
+    # for col in attr_cols:
+        # p.extendeddata.newdata(name=col, value=to_kml_value(row[col]))
+
+    # A readable description table also shows up in Google Earth's popup.
+    # desc = "\n".join(f"{col}: {to_kml_value(row[col])}" for col in attr_cols)
+    # p.description = desc
+
+Path(OUTPUT_KML).parent.mkdir(parents=True, exist_ok=True)
+kml.save(OUTPUT_KML)
+print(f"Wrote {OUTPUT_KML} with {len(cent_gdf)} centroid placemarks")
+
+# %%
+# Quick sanity check: reload the KML and confirm feature count + fields.
+check = gpd.read_file(OUTPUT_KML)
+print(f"KML contains {len(check)} placemarks")
+check.head()
+
+# %%

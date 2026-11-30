@@ -327,8 +327,9 @@ POLYGON_BUFFER_DISTANCE_M = 2.0  # buffer polygons by this much before simplific
 BRIDGE_SEARCH_DISTANCE_M = 6.0
 BRIDGE_CONFIDENT_DISTANCE_M = 3.0
 
-MIN_POLYGON_AREA_M2 = 500.0
-MIN_ELEV_DIFF_M = 5.0
+MIN_POLYGON_AREA_M2 = 200.0
+MIN_LENGTH = 10.0
+MIN_WIDTH = 10.0
 
 # Simplification tolerance (map units) applied to dissolved steep
 # polygons before gap-closing -- gdal.Polygonize output has ~1 vertex

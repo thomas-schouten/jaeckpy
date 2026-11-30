@@ -101,6 +101,10 @@ mask_gdf = gpd.read_file(PATHS[SYSTEM]["MASK_SHAPEFILE"])
 print("Buffering mask polygon by 50 meters to ensure coverage of intersecting tiles...")
 mask_gdf = mask_gdf.buffer(50)
 
+# Save mask to a temporary shapefile for use with gdalwarp
+temp_mask_shapefile = os.path.join(PATHS[SYSTEM]["LOCAL_TILE_DIR"], "temp_mask.shp")
+mask_gdf.to_file(temp_mask_shapefile)
+
 # Print some information about the mask
 print("Mask CRS:", mask_gdf.crs)
 print("Mask feature count:", len(mask_gdf))
@@ -217,7 +221,7 @@ os.makedirs(os.path.dirname(PATHS[SYSTEM]["FINAL_OUTPUT"]), exist_ok=True)
 warp_cmd = [
     GDALWARP_CMD,
     "-of", "GTiff",
-    "-cutline", PATHS[SYSTEM]["MASK_SHAPEFILE"],
+    "-cutline", temp_mask_shapefile,
     "-crop_to_cutline",
     "-dstnodata", "nan",
     "-ot", "Float32",

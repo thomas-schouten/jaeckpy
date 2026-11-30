@@ -136,7 +136,7 @@ def _parse_cli_args():
     parser = argparse.ArgumentParser(description="Downslope-hazard delineation pipeline")
     parser.add_argument("--system", choices=["jaeckli", "mac"], default=auto_system,
                          help="Which machine's paths to use (default: auto-detected from OS)")
-    parser.add_argument("--project", choices=list(PROJECT_DIRS.keys()), default="ZSR",
+    parser.add_argument("--project", choices=list(PROJECT_DIRS.keys()), default="Greifensee",
                          help="Which project to run (default: ZSR)")
     step_names = [name for name, _ in _step_order({k: "" for k in [
         "RESAMPLED_DTM_TIF", "RESAMPLED_SLOPE_TIF", "RESAMPLED_ASPECT_TIF", "STEEP_MASK_RAW_TIF",
@@ -166,7 +166,7 @@ JAECKLI_LOCAL_SCRATCH_DIR = r"C:\Temp\downslope_strip_scratch"
 MAC_LOCAL_SCRATCH_DIR = os.path.join(MAC_DIR, "downslope_strip_scratch")
 
 # Toggle test mode
-ENABLE_TEST_MODE = True
+ENABLE_TEST_MODE = False
 TEST_SUFFIX = "_TEST" if ENABLE_TEST_MODE else ""
 
 PATHS = {
@@ -179,9 +179,9 @@ PATHS = {
         "LOCAL_SCRATCH_DIR": JAECKLI_LOCAL_SCRATCH_DIR,
     },
     "mac": {
-        "SLOPE_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
-        "ASPECT_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
-        "ELEVATION_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D_{_suffix}", f"DTM_swissALTI3D_{_suffix}.tif"),
+        "SLOPE_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}_slope.tif"),
+        "ASPECT_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}_aspect.tif"),
+        "ELEVATION_FILE": os.path.join(MAC_DIR, f"DTM_swissALTI3D", f"DTM_swissALTI3D_{_suffix}_masked.tif"),
         "OUTPUT_DIR": os.path.join(MAC_DIR, f"Hangmuren_{_suffix}"),
         "TEST_SHAPEFILE": os.path.join(MAC_DIR, "Test", "Test.shp"),
         "LOCAL_SCRATCH_DIR": MAC_LOCAL_SCRATCH_DIR,
@@ -194,10 +194,10 @@ ELEVATION_FILE = PATHS[SYSTEM]["ELEVATION_FILE"]
 
 OUTPUT_TYPE = "gpkg"   # "gpkg" (recommended) or "shp"
 output_dir = PATHS[SYSTEM]["OUTPUT_DIR"]
-OUTPUT_VECTOR = os.path.join(output_dir, f"Hangmuren_{_suffix}.{OUTPUT_TYPE}")
+OUTPUT_VECTOR = os.path.join(output_dir, f"Hangmuren_{_suffix}_v2.{OUTPUT_TYPE}")
 
 LOCAL_SCRATCH_DIR = PATHS[SYSTEM]["LOCAL_SCRATCH_DIR"]
-LOCAL_OUTPUT_VECTOR = os.path.join(LOCAL_SCRATCH_DIR, f"Hangmuren_{_suffix}.{OUTPUT_TYPE}")
+LOCAL_OUTPUT_VECTOR = os.path.join(LOCAL_SCRATCH_DIR, f"Hangmuren_{_suffix}_v2.{OUTPUT_TYPE}")
 
 CKPT_PATHS = {
     "RESAMPLED_DTM_TIF": os.path.join(LOCAL_SCRATCH_DIR, f"resampled_dtm{TEST_SUFFIX}.tif"),
@@ -289,7 +289,7 @@ ENABLE_MOVE_TO_OUTPUT = True      # move scratch output to OUTPUT_VECTOR
 ENABLE_SIMPLIFY_STEEP = True      # simplify dissolved steep polygons before gap-closing
 
 # --- parameters ---------------------------------------------------------
-TARGET_RESOLUTION_M = 2.0
+TARGET_RESOLUTION_M = 1.0
 SLOPE_THRESHOLD_DEG = 25.0
 
 # BRIDGE_SEARCH_DISTANCE_M is the max distance searched. A single search
@@ -310,11 +310,11 @@ MIN_ELEV_DIFF_M = 5.0
 # Placed after dissolve (not before) so there's only one boundary per
 # merged blob to simplify, rather than risking slivers between
 # independently-simplified raw polygons that used to share an edge.
-SIMPLIFY_TOLERANCE_M = 5.0
+SIMPLIFY_TOLERANCE_M = 2.0
 
 # Symmetric buffer-close distance for gaps between steep polygons (any
 # direction) -- a general safety net, independent of BRIDGE_SEARCH_DISTANCE_M.
-GAP_CLOSE_DISTANCE_M = 5.0
+GAP_CLOSE_DISTANCE_M = 2.0
 
 # Auslaufstreifen length = min(STRIP_LENGTH_RATIO * downslope_extent_m, MAX_STRIP_DISTANCE_M)
 STRIP_LENGTH_RATIO = 0.5

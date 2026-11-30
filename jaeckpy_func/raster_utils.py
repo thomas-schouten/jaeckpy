@@ -371,3 +371,33 @@ def raster_footprint(raster_path, target_res_m=None, simplify_tolerance=0.0):
     log.info("  Footprint of %s: %.1f km2, %d part(s)", os.path.basename(raster_path),
              footprint.area / 1e6, len(getattr(footprint, "geoms", [footprint])))
     return footprint
+
+
+def _resample_closed(xy, step):
+    """Uniform arc-length resample of a closed ring (no closing duplicate)."""
+    loop = np.vstack([xy, xy[0]])
+    d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(loop, axis=0).T))]
+    if d[-1] == 0:
+        return xy
+    n = max(12, int(np.ceil(d[-1] / step)))
+    s = np.linspace(0, d[-1], n, endpoint=False)
+    return np.c_[np.interp(s, d, loop[:, 0]), np.interp(s, d, loop[:, 1])]
+
+
+def _bilin(field, sub_gt, xy):
+    """Bilinear sample of a 2-D array at world coords xy (nan outside)."""
+    H, W = field.shape
+    c = (xy[:, 0] - sub_gt[0]) / sub_gt[1] - 0.5
+    r = (xy[:, 1] - sub_gt[3]) / sub_gt[5] - 0.5
+    c0, r0 = np.floor(c).astype(int), np.floor(r).astype(int)
+    out = np.full(len(xy), np.nan)
+    for i, (ci, ri, fc, fr) in enumerate(zip(c0, r0, c - c0, r - r0)):
+        cc = np.clip([ci, ci + 1], 0, W - 1)
+        rr = np.clip([ri, ri + 1], 0, H - 1)
+        v = np.array([field[rr[0], cc[0]], field[rr[0], cc[1]],
+                      field[rr[1], cc[0]], field[rr[1], cc[1]]], float)
+        w = np.array([(1-fc)*(1-fr), fc*(1-fr), (1-fc)*fr, fc*fr])
+        m = ~np.isnan(v)
+        if m.any():
+            out[i] = (v[m] * w[m]).sum() / w[m].sum()
+    return out
