@@ -176,7 +176,7 @@ class PumpTestFitting:
         if ax is None:
             fig, ax = _plt.subplots(figsize=(8, 5))
         else:
-            fig = ax.get_figure()
+            fig = ax.get_figure()  # type: ignore[assignment]
 
         x_plot = _numpy.linspace(x_min, x_max, 400)
         ax.plot(x_plot, self.evaluate(x_plot), label=f"y = {self.a:.3f}·ln(x) + {self.b:.3f}", zorder=2)

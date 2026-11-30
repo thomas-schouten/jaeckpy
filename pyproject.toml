@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jaeckpy"
+version = "0.2.0"
+description = "Python-Werkzeuge für Geologie, Hydrogeologie und GIS (Dr. Heinrich Jäckli AG)"
+readme = "README.md"
+authors = [{ name = "Thomas Schouten" }]
+requires-python = ">= 3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "scipy>=1.7",
+    "matplotlib",
+    "openpyxl",
+    "requests",
+    "pillow",
+]
+
+[project.optional-dependencies]
+# install e.g. with: pip install -e ".[geo,pdf]"
+geo = ["gdal", "geopandas", "shapely>=2", "tqdm", "cmcrameri"]
+pdf = ["pypdf", "pikepdf"]
+reports = ["pdfplumber"]
+all = ["gdal", "geopandas", "shapely>=2", "tqdm", "cmcrameri", "pypdf", "pikepdf", "pdfplumber"]
+
+[tool.setuptools.packages.find]
+include = ["jaeckpy*"]
+
+[tool.setuptools.package-data]
+"jaeckpy.reports" = ["templates/*.docx"]

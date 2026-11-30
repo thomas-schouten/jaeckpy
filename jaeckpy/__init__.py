@@ -24,12 +24,12 @@ Beispiel::
     map_plot, surface = gw.plot_isohypsen_map("14.07.2017 10:00", method="rbf")
 """
 # Standard libraries
-import importlib
-import sys
-from typing import List
+import importlib as _importlib
+import sys as _sys
+from typing import List as _List
 
 # Local libraries
-from ._lazy import lazy_dir, lazy_getattr
+from ._lazy import lazy_dir as _lazy_dir, lazy_getattr as _lazy_getattr
 
 __version__ = "0.2.0"
 
@@ -51,12 +51,12 @@ _LAZY = {
     "pdf": ".pdf:",
 }
 
-__getattr__ = lazy_getattr(__name__, _LAZY)
-__dir__ = lazy_dir(globals(), _LAZY)
+__getattr__ = _lazy_getattr(__name__, _LAZY)
+__dir__ = _lazy_dir(globals(), _LAZY)
 __all__ = ["GWData", "Maps", "Geo", "QGis", "Reports", "PDF", "func", "reload"]
 
 
-def reload() -> List[str]:
+def reload() -> _List[str]:
     """
     Lädt alle bereits importierten jaeckpy-Module neu, z.B. nach Änderungen am Code, während
     QGIS oder Jupyter läuft.
@@ -65,11 +65,11 @@ def reload() -> List[str]:
     :rtype:     list of str
     """
     names = sorted(
-        (name for name in sys.modules if name == __name__ or name.startswith(__name__ + ".")),
+        (name for name in _sys.modules if name == __name__ or name.startswith(__name__ + ".")),
         key=lambda name: name.count("."),
         reverse=True,
     )
     for name in names:
-        importlib.reload(sys.modules[name])
+        _importlib.reload(_sys.modules[name])
 
     return names

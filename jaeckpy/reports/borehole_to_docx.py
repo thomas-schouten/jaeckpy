@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-borehole_to_docx.py
-====================
-Reads N borehole PDF logs + a Word template (.docx),
-parses all data directly from the PDF text,
-then injects it into the correct XML positions in the template.
+Bohrprofile (PDF) -> Word-Bericht: liest Rammsondierungen/Rammkernbohrungen aus den PDFs,
+prüft die Daten auf Plausibilität und füllt eine Word-Vorlage (Ausgeführte Arbeiten,
+Tabelle 1, Untergrundverhältnisse, Tabelle 2 Baugrundwerte).
 
-Usage:
-    python3 borehole_to_docx.py \
-        --template  path/to/template.docx \
-        --pdfs      RS_1.pdf RS_2.pdf ... \
-        --output    output.docx \
-        [--untergrund-vorlage path/to/Untergrund_vorlage.docx]
+Aus Python::
+
+    from jaeckpy.reports.borehole_to_docx import create_report
+    create_report("Vorlage.docx", ["RS_1.pdf", "RS_2.pdf"], "Bericht.docx")
+
+Als Kommandozeile::
+
+    python -m jaeckpy.reports.borehole_to_docx --template Vorlage.docx --pdfs RS_1.pdf RS_2.pdf --output Bericht.docx
 """
 # Standard libraries
 import argparse
@@ -31,7 +31,24 @@ from .docx_io import pack_docx, unpack_docx
 
 # ─── PDF PARSING ──────────────────────────────────────────────────────────────
 
-def find_nearby_date(lines, idx, window=4):
+def find_nearby_date(
+        lines: Sequence[str],
+        idx: int,
+        window: int = 4,
+    ) -> str:
+    """
+    Sucht ein Datum (TT.MM.JJJJ) in den Zeilen um `idx`.
+
+    :param lines:   Textzeilen
+    :type lines:    list of str
+    :param idx:     Zeile, um die gesucht wird
+    :type idx:      int
+    :param window:  Anzahl Zeilen davor und danach (Standard: 4)
+    :type window:   int
+
+    :return:        Datum oder ""
+    :rtype:         str
+    """
     for j in range(max(0, idx-window), min(len(lines), idx+window+1)):
         m = re.match(r'^(\d{2}\.\d{2}\.\d{4})$', lines[j].strip())
         if m: return m.group(1)
@@ -39,7 +56,17 @@ def find_nearby_date(lines, idx, window=4):
         if m: return m.group(1)
     return ''
 
-def parse_pdf(path: str) -> dict:
+def parse_pdf(path: str) -> Dict[str, Any]:
+    """
+    Liest eine Sondierung aus einem Bohrprofil-PDF: Nummer, Datum, Koordinaten, Terrainkote,
+    Sondierart (R/RKB/Piezometer), Tiefen, Wasserspiegel, Schichtgrenzen und N10-Profil.
+
+    :param path:    PDF
+    :type path:     str
+
+    :return:        Daten der Sondierung
+    :rtype:         dict
+    """
     with pdfplumber.open(path) as pdf:
         text = pdf.pages[0].extract_text()
     lines = text.splitlines()
@@ -153,16 +180,22 @@ _LAYER_LABEL_PATTERNS = [
 _LAYER_LABEL_RE = re.compile('|'.join(f'(?:{p})' for p in _LAYER_LABEL_PATTERNS))
 
 
-def parse_layer_boundaries(lines, terrain_kote):
+def parse_layer_boundaries(
+        lines: Sequence[str],
+        terrain_kote: Optional[float],
+    ) -> List[Dict[str, Any]]:
     """
-    Extract (label, depth_start, depth_end, material_desc) tuples from a
-    Rammdiagramm page's text.
+    Liest die Schichten aus dem Text eines Rammdiagramms. Schichtnamen (z.B. "Moräne") stehen
+    auf eigenen Zeilen; Schichtgrenzen als Kote und/oder Tiefe, allein oder am Ende einer Zeile
+    mit anderen Angaben (z.B. "Wsp. 435.3").
 
-    Layer labels (e.g. 'Moräne') appear as standalone text lines. Layer
-    BOUNDARY markers appear as a kote (e.g. '435.3') and/or a depth value
-    (e.g. '4.7') on their own line OR mixed with other annotations on the
-    same line (e.g. 'Wsp. 435.3', '05.06.2026 2.9') — the kote/depth is
-    always the last whitespace-separated token matching the right pattern.
+    :param lines:           Textzeilen der Seite
+    :type lines:            list of str
+    :param terrain_kote:    Terrainkote in m ü.M.
+    :type terrain_kote:     float
+
+    :return:                pro Schicht: label, top_depth, bottom_depth, material_desc
+    :rtype:                 list of dict
     """
     # Layer label lines, in order, deduplicated consecutive repeats
     label_lines = []
@@ -267,7 +300,16 @@ def parse_layer_boundaries(lines, terrain_kote):
     return result
 
 
-def parse_all_pdfs(pdf_paths: list) -> dict:
+def parse_all_pdfs(pdf_paths: Sequence[str]) -> Dict[str, Any]:
+    """
+    Liest alle Bohrprofil-PDFs und fasst sie zusammen (Anzahl, Tiefenbereiche, Rammgerät, Daten, ...).
+
+    :param pdf_paths:   PDFs
+    :type pdf_paths:    list of str
+
+    :return:            {"per_borehole": [...], "global": {...}}
+    :rtype:             dict
+    """
     boreholes = [parse_pdf(p) for p in sorted(pdf_paths)]
     n_r   = sum(1 for bh in boreholes if 'R'   in bh['sondierart'])
     n_rkb = sum(1 for bh in boreholes if 'RKB' in bh['sondierart'])
@@ -312,7 +354,17 @@ def parse_all_pdfs(pdf_paths: list) -> dict:
 
 # ─── PLAUSIBILITY CHECKS ──────────────────────────────────────────────────────
 
-def check_plausibility(data: dict) -> tuple:
+def check_plausibility(data: Dict[str, Any]) -> Tuple[bool, List[str], List[str]]:
+    """
+    Prüft die gelesenen Daten auf Vollständigkeit und Plausibilität (Terrainkote, Sondierart,
+    Tiefen, Wasserspiegel, ...).
+
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            (alles in Ordnung, Fehler, Warnungen)
+    :rtype:             tuple of (bool, list of str, list of str)
+    """
     errors, warnings = [], []
     boreholes = data['per_borehole']
     g = data['global']
@@ -408,7 +460,21 @@ def check_plausibility(data: dict) -> tuple:
     return len(errors) == 0, errors, warnings
 
 
-def print_check_report(ok, errors, warnings):
+def print_check_report(
+        ok: bool,
+        errors: Sequence[str],
+        warnings: Sequence[str],
+    ) -> None:
+    """
+    Gibt das Resultat von :func:`check_plausibility` aus.
+
+    :param ok:          alles in Ordnung
+    :type ok:           bool
+    :param errors:      Fehler
+    :type errors:       list of str
+    :param warnings:    Warnungen
+    :type warnings:     list of str
+    """
     print('\n' + '─'*60)
     print('PLAUSIBILITY CHECK')
     print('─'*60)
@@ -424,10 +490,31 @@ def print_check_report(ok, errors, warnings):
 
 # ─── XML HELPERS ──────────────────────────────────────────────────────────────
 
-def esc(s):
+def esc(s: Any) -> str:
+    """Maskiert Text für XML (&, <, >, ")."""
     return str(s).replace('&','&amp;').replace('<','&lt;').replace('>','&gt;').replace('"','&quot;')
 
-def xrun(text, italic=False, bold=False, small=False):
+def xrun(
+        text: str,
+        italic: bool = False,
+        bold: bool = False,
+        small: bool = False,
+    ) -> str:
+    """
+    Erstellt einen Word-Textabschnitt (w:r) als XML.
+
+    :param text:    Text
+    :type text:     str
+    :param italic:  kursiv (Standard: False)
+    :type italic:   bool
+    :param bold:    fett (Standard: False)
+    :type bold:     bool
+    :param small:   kleine Schrift, 9.5 pt (Standard: False)
+    :type small:    bool
+
+    :return:        XML
+    :rtype:         str
+    """
     rpr = ['<w:color w:val="000000"/>']
     if italic: rpr.append('<w:i/>')
     if bold:   rpr.append('<w:b/>')
@@ -435,8 +522,8 @@ def xrun(text, italic=False, bold=False, small=False):
     sp = ' xml:space="preserve"' if text != text.strip() or '\t' in text else ''
     return f'<w:r><w:rPr>{"".join(rpr)}</w:rPr><w:t{sp}>{esc(text)}</w:t></w:r>'
 
-def bullet_14(runs):
-    """Bullet paragraph for the 1.4 Ausgeführte Arbeiten section."""
+def bullet_14(runs: str) -> str:
+    """Aufzählungspunkt für Abschnitt 1.4 "Ausgeführte Arbeiten" (XML)."""
     return (f'    <w:p>\n'
             f'      <w:pPr><w:pStyle w:val="Aufzhlung"/>'
             f'<w:tabs><w:tab w:val="num" w:pos="425"/></w:tabs>'
@@ -447,7 +534,16 @@ def bullet_14(runs):
 
 # ─── SECTION 1.4 BULLETS ──────────────────────────────────────────────────────
 
-def build_14_bullets(data):
+def build_14_bullets(data: Dict[str, Any]) -> str:
+    """
+    Erstellt die Aufzählung für Abschnitt 1.4 "Ausgeführte Arbeiten" (XML).
+
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            XML
+    :rtype:             str
+    """
     g = data['global']
     out = []
 
@@ -499,7 +595,16 @@ def build_14_bullets(data):
 
 # ─── TABELLE 1 ────────────────────────────────────────────────────────────────
 
-def build_tabelle1(data):
+def build_tabelle1(data: Dict[str, Any]) -> str:
+    """
+    Erstellt Tabelle 1 (Übersicht der Sondierungen) mit Titel und Fussnoten (XML).
+
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            XML
+    :rtype:             str
+    """
     boreholes = data['per_borehole']
 
     caption = (f'    <w:p><w:pPr><w:pStyle w:val="Beschriftung"/>'
@@ -721,12 +826,8 @@ _NUM_35 = '  <w:num w:numId="35"><w:abstractNumId w:val="13"/></w:num>'
 _NUM_36 = '  <w:num w:numId="36"><w:abstractNumId w:val="16"/></w:num>'
 
 
-def _inject_numbering(unpack_dir: str):
-    """
-    Inject numId 35+36 (and their abstractNums 13+16) into the output
-    document's numbering.xml, if not already present.
-    Assigns safe new abstractNumId values to avoid collisions.
-    """
+def _inject_numbering(unpack_dir: str) -> None:
+    """Ergänzt die Nummerierungen (numId 35 und 36) in numbering.xml, falls sie fehlen."""
     num_path = os.path.join(unpack_dir, 'word', 'numbering.xml')
     if not os.path.exists(num_path):
         # Create minimal numbering.xml from scratch
@@ -814,16 +915,17 @@ def _inject_numbering(unpack_dir: str):
         f.write(num_xml)
 
 
-def build_untergrund(layers: list) -> str:
+def build_untergrund(layers: Sequence[Dict[str, Any]]) -> str:
     """
-    Build the Angetroffene Untergrundverhältnisse section using the exact
-    XML structure from the Vorlage (Untergrund_vorlage.docx).
+    Erstellt den Abschnitt "Angetroffene Untergrundverhältnisse" in der Struktur der Vorlage
+    (Untergrund_vorlage.docx).
 
-    layers: list of dicts with keys:
-      name        – layer heading text (str)
-      italic      – italic caption line (str)
-      fields      – list of (label, value_lines) tuples
-                    value_lines is a list of strings; multiple = <w:br/>-separated
+    :param layers:  pro Schicht ein dict mit "name" (Titel), "italic" (kursive Zeile) und
+                    "fields" (Liste von (Bezeichnung, Zeilen))
+    :type layers:   list of dict
+
+    :return:        XML
+    :rtype:         str
     """
 
     def h1():
@@ -915,7 +1017,12 @@ def build_untergrund(layers: list) -> str:
 
 # ─── DOCUMENT ASSEMBLY ────────────────────────────────────────────────────────
 
-def find_para_open(lines, near, back=15):
+def find_para_open(
+        lines: Sequence[str],
+        near: int,
+        back: int = 15,
+    ) -> int:
+    """Sucht rückwärts ab Zeile `near` den Anfang des Absatzes (<w:p>)."""
     for i in range(near, max(0, near-back), -1):
         s = lines[i].strip()
         if s.startswith('<w:p ') or s == '<w:p>':
@@ -923,7 +1030,27 @@ def find_para_open(lines, near, back=15):
     return near
 
 
-def build_document(template_docx, data, output_path, layers, tabelle2_xml=None):
+def build_document(
+        template_docx: str,
+        data: Dict[str, Any],
+        output_path: str,
+        layers: Sequence[Dict[str, Any]],
+        tabelle2_xml: Optional[str] = None,
+    ) -> None:
+    """
+    Füllt die Word-Vorlage und speichert den Bericht.
+
+    :param template_docx:   Word-Vorlage
+    :type template_docx:    str
+    :param data:            geparste Daten (aus :func:`parse_all_pdfs`)
+    :type data:             dict
+    :param output_path:     Ziel-Word-Datei
+    :type output_path:      str
+    :param layers:          Schichten für die Untergrundverhältnisse (siehe :func:`build_untergrund`)
+    :type layers:           list of dict
+    :param tabelle2_xml:    Tabelle 2 als XML (Standard: keine)
+    :type tabelle2_xml:     str
+    """
     tmpdir = tempfile.mkdtemp()
     try:
         unpack_dir = os.path.join(tmpdir, 'unpacked')
@@ -986,15 +1113,16 @@ def build_document(template_docx, data, output_path, layers, tabelle2_xml=None):
 
 # ─── LAYER SYNTHESIS ──────────────────────────────────────────────────────────
 
-def synthesize_layers(data: dict) -> list:
+def synthesize_layers(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
-    Derive the Untergrundverhältnisse layer list from the parsed borehole data.
-    Returns a list of layer dicts for build_untergrund().
-    This function detects which layer names appear across boreholes and
-    synthesizes ranges for Obergrenze and Mächtigkeit.
+    Leitet die Schichten für die Untergrundverhältnisse aus den Sondierungen ab
+    (welche Schichten vorkommen, Bereich von Obergrenze und Mächtigkeit).
 
-    Layer boundaries are read from bh['layer_boundaries'] if available,
-    otherwise estimated from the diagram depth values.
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            Schichten für :func:`build_untergrund`
+    :rtype:             list of dict
     """
     boreholes = data['per_borehole']
 
@@ -1011,16 +1139,16 @@ def synthesize_layers(data: dict) -> list:
     return []
 
 
-def aggregate_layers_by_category(data: dict) -> dict:
+def aggregate_layers_by_category(data: Dict[str, Any]) -> Dict[str, List[Tuple[Any, ...]]]:
     """
-    Step 2: pool, for each distinct layer label, every borehole's N10
-    profile (within that label's depth range) and every observed
-    material description, across ALL boreholes.
+    Sammelt pro Schicht (Name) aus allen Sondierungen die Tiefenbereiche, das mittlere N10
+    und die Materialbeschreibung.
 
-    Returns {label: [(depth_start, depth_end, n10_mean_or_None,
-                       material_desc_or_None), ...]}
-    one entry per (borehole, occurrence) of that label, so step 3 can
-    decide how to group them into one or more rows.
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            {Schicht: [(von, bis, N10-Mittel oder None, Beschreibung oder None), ...]}
+    :rtype:             dict
     """
     from .pdf_n10_extraction import layer_mean_n10
 
@@ -1047,29 +1175,27 @@ _GRAIN_KEYWORDS = ['ton', 'silt', 'sand', 'kies', 'block', 'stein', 'fels',
 
 
 def _grain_signature(desc: str) -> set:
-    """Which grain-size/material keywords appear in a description."""
+    """Welche Korngrössen-/Material-Stichworte in einer Beschreibung vorkommen."""
     d = desc.lower()
     return {kw for kw in _GRAIN_KEYWORDS if kw in d}
 
 
-def group_by_material(entries: list, n10_divergence_threshold: float = 20.0):
+def group_by_material(
+        entries: Sequence[Tuple[Any, ...]],
+        n10_divergence_threshold: float = 20.0,
+    ) -> List[List[Tuple[Any, ...]]]:
     """
-    Step 3 (grouping): split a unit's pooled entries into one or more
-    material-groups. Two described entries are considered the SAME
-    material (grouped together) unless:
-      - their dominant grain-size keywords differ (e.g. 'sandig' vs
-        'kiesig', 'siltig' vs 'tonig'), AND
-      - their N10 levels also diverge substantially
-        (> n10_divergence_threshold)
-    Both conditions must hold to split — a grain-size wording difference
-    alone (e.g. minor variation in how something was described) isn't
-    enough; it must come with a genuinely different Rammwiderstand too,
-    matching the Leimbachstrasse Schotter precedent (sandig ~N10=25 vs
-    kiesig ~N10=55).
+    Teilt die Einträge einer Schicht in Materialgruppen. Zwei Einträge werden nur getrennt,
+    wenn sich die Korngrössen-Stichworte unterscheiden (z.B. "sandig" gegen "kiesig") UND
+    das N10 deutlich abweicht (mehr als `n10_divergence_threshold`).
 
-    Entries with NO description are pooled into the single group if only
-    one exists; if multiple material groups exist, undescribed entries
-    can't be attributed to either and are dropped from the N10 pooling.
+    :param entries:                     Einträge (aus :func:`aggregate_layers_by_category`)
+    :type entries:                      list of tuple
+    :param n10_divergence_threshold:    Mindestunterschied im N10 für eine Trennung (Standard: 20.0)
+    :type n10_divergence_threshold:     float
+
+    :return:                            Gruppen von Einträgen
+    :rtype:                             list of list
     """
     described = [e for e in entries if e[3]]
     undescribed = [e for e in entries if not e[3]]
@@ -1100,11 +1226,16 @@ def group_by_material(entries: list, n10_divergence_threshold: float = 20.0):
     return groups
 
 
-def build_baugrundwerte_table(data: dict):
+def build_baugrundwerte_table(data: Dict[str, Any]) -> Optional[str]:
     """
-    Full pipeline: for each geologic unit (layer label), pool all
-    boreholes' evidence (step 2), group by material (step 3), and
-    synthesise one Baugrundwerte row per group.
+    Erstellt Tabelle 2 (Baugrundwerte): pro Schicht und Materialgruppe eine Zeile mit
+    geschätzten Kennwerten (siehe ``jaeckpy.reports.baugrundwerte``).
+
+:param data:        geparste Daten (aus :func:`parse_all_pdfs`)
+:type data:         dict
+
+    :return:            XML, oder None wenn keine Schichten gefunden wurden
+    :rtype:             str
     """
     try:
         from .baugrundwerte import estimate_baugrundwerte
@@ -1158,7 +1289,69 @@ def build_baugrundwerte_table(data: dict):
 
 # ─── MAIN ─────────────────────────────────────────────────────────────────────
 
-def main():
+def create_report(
+        template_docx: str,
+        pdf_paths: Sequence[str],
+        output_path: str,
+        layers: Optional[List[Dict[str, Any]]] = None,
+        baugrundwerte: bool = True,
+        save_json: Optional[str] = None,
+    ) -> Dict[str, Any]:
+    """
+    Erstellt den Bericht in einem Aufruf: PDFs lesen, prüfen, Schichten ableiten,
+    Baugrundwerte schätzen, Word-Vorlage füllen.
+
+    :param template_docx:   Word-Vorlage
+    :type template_docx:    str
+    :param pdf_paths:       Bohrprofil-PDFs
+    :type pdf_paths:        list of str
+    :param output_path:     Ziel-Word-Datei
+    :type output_path:      str
+    :param layers:          Schichten für die Untergrundverhältnisse (Standard: aus den Daten abgeleitet)
+    :type layers:           list of dict
+    :param baugrundwerte:   Tabelle 2 (Baugrundwerte) erstellen (Standard: True)
+    :type baugrundwerte:    bool
+    :param save_json:       gelesene Daten zusätzlich als JSON speichern (Standard: None)
+    :type save_json:        str
+
+    :return:                gelesene Daten
+    :rtype:                 dict
+
+    :raises ValueError:     wenn die Plausibilitätsprüfung Fehler findet
+    """
+    print(f'Parsing {len(pdf_paths)} PDF(s)...')
+    data = parse_all_pdfs(list(pdf_paths))
+
+    if save_json:
+        with open(save_json, 'w') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        print(f'JSON saved → {save_json}')
+
+    ok, errors, warnings = check_plausibility(data)
+    print_check_report(ok, errors, warnings)
+    if not ok:
+        raise ValueError('Plausibility check failed — fix the errors above before generating the document.')
+
+    if layers is None:
+        layers = synthesize_layers(data)
+        if not layers:
+            print('WARNING: No layer definitions provided and auto-synthesis not available.\n'
+                  'The Angetroffene Untergrundverhältnisse section will be empty.')
+
+    tabelle2_xml = None
+    if baugrundwerte:
+        print('Estimating Baugrundwerte (Tabelle 2)...')
+        tabelle2_xml = build_baugrundwerte_table(data)
+
+    print('Building Word document...')
+    build_document(template_docx, data, output_path, layers, tabelle2_xml)
+    print(f'Done → {output_path}')
+
+    return data
+
+
+def main() -> None:
+    """Kommandozeile, siehe Modulbeschreibung."""
     ap = argparse.ArgumentParser(
         description='Fill borehole Word sections from PDF logs')
     ap.add_argument('--template',  required=True, help='Word template .docx')

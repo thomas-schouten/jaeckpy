@@ -1,16 +1,7 @@
 """
-historical_auffuellungen.py
-=============================
-künstliche Auffüllungen / Oberflächenschichten is excluded from the static
-Untergrund_vorlage.docx lookup (per instruction: this category is too
-materially diverse for one generic template row). Instead, matching for
-this category is done directly against historical Jäckli project data —
-the actual material descriptions and reported Baugrundwerte from past
-Tabelle 2s.
-
-Extend this list whenever a new project's Tabelle 2 + Auffüllungen
-material descriptions become available (e.g. from a new
-Baugrundwerte_gesamt PDF). Each entry is one historically reported row.
+Künstliche Auffüllungen / Oberflächenschichten aus früheren Jäckli-Projekten: Material-
+beschreibungen und angegebene Baugrundwerte. Diese Kategorie ist zu vielfältig für eine
+einzige Zeile der Vorlage und wird deshalb mit diesen Daten verglichen.
 """
 
 # Each entry: (material_desc, raumlast, kohaesion(extr,mean) or None,

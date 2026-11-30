@@ -53,6 +53,7 @@ def lazy_dir(
     :rtype:                 Callable
     """
     def __dir__() -> List[str]:
-        return sorted(set(module_globals) | set(attributes))
+        public = {name for name in module_globals if not name.startswith("_")}
+        return sorted(public | set(attributes))
 
     return __dir__

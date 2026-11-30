@@ -260,12 +260,11 @@ def visualize_result(
 
     # Plot polygons
     if vector_path:
-        if not isinstance(vector_path, list):
-            vector_path = [vector_path]
+        paths: List[str] = [vector_path] if isinstance(vector_path, str) else list(vector_path)
 
-        colours = plt.get_cmap(_CMAP)(np.linspace(0, 1, len(vector_path)))
+        colours = plt.get_cmap(_CMAP)(np.linspace(0, 1, len(paths)))
 
-        for colour, path in zip(colours, vector_path):
+        for colour, path in zip(colours, paths):
             if os.path.exists(path):
                 gdf = gpd.read_file(path)
                 gdf.plot(ax=ax, edgecolor=colour, facecolor="none", linewidth=1.5)

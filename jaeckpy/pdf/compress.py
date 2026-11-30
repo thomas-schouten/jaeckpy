@@ -9,11 +9,14 @@ bleibt unverändert.
 # Standard libraries
 import io
 import math
-from typing import Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 # Third-party libraries
 import pikepdf
 from PIL import Image
+
+#: Pillow >= 9.1 moved the resampling filters to Image.Resampling
+_LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
 
 # Type aliases
 Matrix = Tuple[float, float, float, float, float, float]
@@ -56,11 +59,11 @@ def find_image_display_sizes(pdf: "pikepdf.Pdf") -> Dict[Tuple[int, int], Tuple[
     :return:        Bild-ID -> (Breite, Höhe) in Punkt
     :rtype:         dict
     """
-    sizes = {}
+    sizes: Dict[Tuple[int, int], Tuple[float, float]] = {}
 
     for page in pdf.pages:
-        resources = page.get("/Resources", {})
-        xobjects = resources.get("/XObject", {})
+        resources: Any = page.get("/Resources", {})
+        xobjects: Any = resources.get("/XObject", {})
 
         image_names = {}
         for name, xobj in xobjects.items():
@@ -74,12 +77,12 @@ def find_image_display_sizes(pdf: "pikepdf.Pdf") -> Dict[Tuple[int, int], Tuple[
             continue
 
         try:
-            content_ops = pikepdf.parse_content_stream(page)
+            content_ops: List[Any] = list(pikepdf.parse_content_stream(page))
         except Exception:
             continue
 
-        matrix_stack = []
-        ctm = (1, 0, 0, 1, 0, 0)  # identity
+        matrix_stack: List[Matrix] = []
+        ctm: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # identity
 
         for operands, operator in content_ops:
             op = str(operator)
@@ -89,7 +92,7 @@ def find_image_display_sizes(pdf: "pikepdf.Pdf") -> Dict[Tuple[int, int], Tuple[
                 if matrix_stack:
                     ctm = matrix_stack.pop()
             elif op == "cm":
-                m = tuple(float(x) for x in operands)
+                m: Matrix = tuple(float(x) for x in operands)  # type: ignore[assignment]
                 ctm = mat_mult(m, ctm)
             elif op == "Do":
                 name = str(operands[0])
@@ -131,8 +134,8 @@ def downsample_images_in_place(
     seen_objgens = set()
 
     for page in pdf.pages:
-        resources = page.get("/Resources", {})
-        xobjects = resources.get("/XObject", {})
+        resources: Any = page.get("/Resources", {})
+        xobjects: Any = resources.get("/XObject", {})
         for name, xobj in list(xobjects.items()):
             try:
                 if xobj.get("/Subtype") != "/Image":
@@ -176,7 +179,7 @@ def downsample_images_in_place(
             new_h = min(new_h, px_h)
 
             try:
-                resized = pil_img.resize((new_w, new_h), Image.LANCZOS)
+                resized = pil_img.resize((new_w, new_h), _LANCZOS)
 
                 buf = io.BytesIO()
                 if resized.mode not in ("RGB", "L"):

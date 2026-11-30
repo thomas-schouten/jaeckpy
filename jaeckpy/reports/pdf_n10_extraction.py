@@ -1,17 +1,13 @@
 """
-pdf_n10_extraction.py
-=======================
-Extracts the N10 (Schlagzahl pro 10cm) profile from a Rammdiagramm PDF page,
-using the fixed Jäckli drawing-template calibration:
+Liest das N10-Profil (Schläge pro 10 cm) aus einer Rammdiagramm-Seite (PDF), mit der festen
+Kalibrierung der Jäckli-Zeichnungsvorlage:
 
-  - depth axis: top = 153.7 + depth_m * 28.3465   (Massstab 1:100, fixed)
-  - N10 axis:   N10 = 10 + (x - 127.6) / 35.4 * 10  (gridline spacing, fixed)
-
-These constants are derived from the Jäckli .ai export template and have
-been verified across multiple projects/pages with sub-pixel accuracy
-(see calibration notes). They should hold as long as Jäckli's drawing
-template (.ai file) and Massstab 1:100 convention remain unchanged.
+- Tiefenachse: top = 153.7 + Tiefe_m · 28.3465 (Massstab 1:100)
+- N10-Achse: N10 = 10 + (x - 127.6) / 35.4 · 10
 """
+
+# Standard libraries
+from typing import Any, List, Optional, Sequence, Tuple
 
 PX_PER_M   = 28.3465   # 1:100 scale -> 1 m = 1 cm = 28.3465 pt
 DEPTH0_TOP = 153.7      # y-coordinate of the depth=0 (OK Terrain) gridline
@@ -20,18 +16,24 @@ PX_PER_N10 = 35.4       # x-spacing per 10 units of N10
 
 
 def top_to_depth(top: float) -> float:
+    """Seitenkoordinate (top, pt) -> Tiefe in m."""
     return (top - DEPTH0_TOP) / PX_PER_M
 
 
 def x_to_n10(x: float) -> float:
+    """Seitenkoordinate (x, pt) -> N10."""
     return (x - X10) / PX_PER_N10 * 10 + 10
 
 
-def extract_n10_profile(page):
+def extract_n10_profile(page: Any) -> Optional[List[Tuple[float, float]]]:
     """
-    Returns a list of (depth_m, n10) step points describing the
-    Rammwiderstand profile, or None if no profile curve was found
-    (e.g. a page with no Rammdiagramm, or a vorgebohrt-only borehole).
+    Liest das N10-Profil (Rammwiderstand) aus einer Rammdiagramm-Seite.
+
+    :param page:    PDF-Seite (pdfplumber)
+    :type page:     pdfplumber.page.Page
+
+    :return:        Stufenpunkte (Tiefe in m, N10), oder None ohne Profil (z.B. nur vorgebohrt)
+    :rtype:         list of tuple
     """
     candidates = [c for c in page.curves
                   if c.get('pts') and 120 <= c['x0'] <= 130 and c['x1'] > 300]
@@ -57,8 +59,24 @@ def extract_n10_profile(page):
     return steps
 
 
-def layer_mean_n10(n10_profile, depth_start: float, depth_end: float):
-    """Depth-weighted mean N10 within [depth_start, depth_end]."""
+def layer_mean_n10(
+        n10_profile: Optional[Sequence[Tuple[float, float]]],
+        depth_start: float,
+        depth_end: float,
+    ) -> Optional[float]:
+    """
+    Tiefengewichtetes mittleres N10 zwischen zwei Tiefen.
+
+    :param n10_profile:     Profil (aus :func:`extract_n10_profile`)
+    :type n10_profile:      list of tuple
+    :param depth_start:     obere Tiefe in m
+    :type depth_start:      float
+    :param depth_end:       untere Tiefe in m
+    :type depth_end:        float
+
+    :return:                mittleres N10, oder None
+    :rtype:                 float
+    """
     if not n10_profile:
         return None
     pts = sorted(n10_profile)

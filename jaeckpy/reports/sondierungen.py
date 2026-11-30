@@ -1,32 +1,19 @@
 """
-gen_sondierungen.py
-===================
-Generates filled Sondierungsprotokoll Word documents from:
-  - GPS Excel file  (GPS_Datei_ergänzt.xlsx)
-  - Vorlage docx    (Vorlage_Sondierungen.docx)
+Sondierprotokolle (Word) aus der GPS-Datei füllen.
 
-For each sounding with Typ == 'BS' (Bagger-Sondierung / Sondierschacht),
-it clones the "Sondierschacht" template block from the Vorlage and fills in:
-  - Title label (S1, S2, …)
-  - Koordinaten  (rounded X / Y)
-  - Kote OK Terrain  (Z, rounded to 1 decimal)
-  - Ausführungsdatum (from DATE field in GPS file)
-  - Depth table rows: one row per layer (UK Schicht boundaries)
-    col0 = Geologische Identifikation  → left empty (filled manually)
-    col1 = depth from  (0.0, then previous UK value)
-    col2 = "–"
-    col3 = depth to    (next UK value)
-    col4 = Materialbeschreibung        → left empty
-    col5 = Probe string for that layer (matched by depth range)
+Für jede Sondierung mit Typ "BS" (Baggerschlitz / Sondierschacht) wird der Block
+"Sondierschacht" der Vorlage kopiert und ausgefüllt: Bezeichnung, Koordinaten, Kote OK
+Terrain, Ausführungsdatum und pro Schicht eine Zeile mit Tiefe von/bis und Probe.
+Geologische Identifikation und Materialbeschreibung bleiben leer (von Hand ausfüllen).
 
-Usage
------
-    python gen_sondierungen.py \
-        --gps   250732_GPS_Datei_ergänzt.xlsx \
-        --vorlage Vorlage_Sondierungen.docx \
-        --output  Sondierungen_filled.docx
+Aus Python::
 
-The output is a new docx containing one protocol page per sounding.
+    from jaeckpy.reports.sondierungen import generate
+    generate("GPS_Datei_ergänzt.xlsx", "Vorlage_Sondierungen.docx", "Sondierungen.docx")
+
+Als Kommandozeile::
+
+    python -m jaeckpy.reports.sondierungen --gps GPS.xlsx --vorlage Vorlage.docx --output Sondierungen.docx
 """
 
 from __future__ import annotations
@@ -69,9 +56,7 @@ _DATE_COL_PREFIX = "DATE:"   # value looks like "DATE:27-02-2026"
 
 def _parse_date(raw_cols: tuple) -> str | None:
     """
-    Extract date from the GPS metadata columns (cols 4–19).
-    GPS stores it as 'DATE:27-02-2026' in one of those cells.
-    Returns formatted 'DD.MM.YYYY' or None.
+    Liest das Datum ('DATE:27-02-2026') aus den GPS-Metadatenspalten; gibt 'TT.MM.JJJJ' oder None.
     """
     for val in raw_cols[4:20]:
         if isinstance(val, str) and val.startswith("DATE:"):
@@ -85,6 +70,9 @@ def _parse_date(raw_cols: tuple) -> str | None:
 
 
 def _safe_float(val) -> float | None:
+    """
+    Zahl oder None.
+    """
     if isinstance(val, (int, float)):
         return float(val)
     return None
@@ -92,14 +80,13 @@ def _safe_float(val) -> float | None:
 
 def read_gps(filepath: str) -> list[dict]:
     """
-    Parse the GPS Excel and return a list of sounding dicts (only Typ == 'BS').
+    Liest die GPS-Excel-Datei; nur Sondierungen mit Typ "BS".
 
-    Each dict has:
-        label       str            e.g. 'S1'
-        x, y, z     float
-        date        str | None     'DD.MM.YYYY'
-        uk_depths   list[float]    e.g. [0.2, 0.4, 0.7, 2.0, 2.5]
-        probes      list[str]      non-None probe strings e.g. ['0.4-0.7', '0.7-2.0']
+    :param filepath:    GPS-Datei (.xlsx)
+    :type filepath:     str
+
+    :return:            pro Sondierung: label, x, y, z, date, uk_depths (Schichtgrenzen), probes
+    :rtype:             list of dict
     """
     wb = load_workbook(filepath, data_only=True, read_only=True)
     ws = wb.active
@@ -144,8 +131,7 @@ def read_gps(filepath: str) -> list[dict]:
 
 def _parse_probe_depth(probe_str: str) -> tuple[float, float] | None:
     """
-    Parse a probe string like '0.4-0.7' or '0.4 – 0.7' into (from, to).
-    Returns None if unparseable.
+    Liest eine Probentiefe wie '0.4-0.7' als (von, bis); None, wenn nicht lesbar.
     """
     # normalise en-dash / minus
     s = probe_str.replace("–", "-").replace(" ", "")
@@ -160,19 +146,17 @@ def assign_probes_to_layers(
     probes: list[str],
 ) -> list[str]:
     """
-    Return a list of probe strings (or '') one per layer.
+    Ordnet die Proben den Schichten zu (Schicht 0: 0.0 bis erste UK, Schicht 1: erste bis
+    zweite UK, ...). Eine Probe kommt in die Schicht, deren Unterkante zur Probe passt
+    (±0.01 m), sonst in die Schicht mit passender Oberkante.
 
-    Layer boundaries are built from uk_depths:
-        layer 0: 0.0  → uk[0]
-        layer 1: uk[0] → uk[1]
-        …
-        layer n: uk[n-1] → uk[n]
+    :param uk_depths:   Unterkanten der Schichten in m
+    :type uk_depths:    list of float
+    :param probes:      Proben, z.B. ["0.4-0.7", "0.7-2.0"]
+    :type probes:       list of str
 
-    A probe is placed in the layer whose depth_to matches the probe's
-    upper bound (to within 0.01 m). If no exact match, fall back to
-    placing probes in order into layers where depth_from ≈ probe_from.
-
-    Leaves '' for layers with no probe.
+    :return:            pro Schicht die Probe oder ""
+    :rtype:             list of str
     """
     if not uk_depths:
         return [""] * max(len(probes), 1)
@@ -243,16 +227,23 @@ W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
 def _w(tag: str) -> str:
+    """
+    Vollständiger Name eines WordprocessingML-Elements (mit Namensraum).
+    """
     return f"{{{W}}}{tag}"
 
 
 def _get_text_runs(element) -> list:
-    """Return all w:r elements inside element."""
+    """
+    Alle Textabschnitte (w:r) in einem Element.
+    """
     return element.findall(f".//{_w('r')}")
 
 
 def _set_run_text(run, text: str) -> None:
-    """Replace the w:t content of a run."""
+    """
+    Ersetzt den Text eines Textabschnitts.
+    """
     t_el = run.find(_w("t"))
     if t_el is None:
         import xml.etree.ElementTree as ET
@@ -269,7 +260,9 @@ def _set_run_text(run, text: str) -> None:
 
 
 def _clear_cell_text(cell) -> None:
-    """Remove all runs from the cell's paragraph(s), leaving empty paragraphs."""
+    """
+    Entfernt den Text einer Tabellenzelle (leere Absätze bleiben).
+    """
     for p in cell.findall(_w("p")):
         for r in p.findall(_w("r")):
             p.remove(r)
@@ -278,7 +271,9 @@ def _clear_cell_text(cell) -> None:
 
 
 def _set_cell_text(cell, text: str, color: str | None = None) -> None:
-    """Replace all text in the first paragraph of a cell with a single run."""
+    """
+    Ersetzt den Text im ersten Absatz einer Tabellenzelle.
+    """
     import xml.etree.ElementTree as ET
     _clear_cell_text(cell)
     p = cell.find(_w("p"))
@@ -300,19 +295,27 @@ def _set_cell_text(cell, text: str, color: str | None = None) -> None:
 
 
 def _format_coord(val: float | None) -> str:
+    """
+    Koordinate gerundet als Text.
+    """
     if val is None:
         return "–"
     return f"{round(val):,}".replace(",", " ")
 
 
 def _format_kote(val: float | None) -> str:
+    """
+    Kote mit einer Nachkommastelle als Text.
+    """
     if val is None:
         return "–"
     return f"{round(val, 1):.1f}"
 
 
 def _format_depth(val: float) -> str:
-    """Format depth: drop trailing zero if integer, keep 1 decimal otherwise."""
+    """
+    Tiefe als Text (ohne unnötige Null).
+    """
     if val == int(val):
         return str(int(val)) + ".0"
     return f"{val:.2g}"
@@ -324,11 +327,7 @@ def _format_depth(val: float) -> str:
 
 def _find_schacht_template(body) -> tuple[int, int]:
     """
-    Locate the 'Sondierschacht 26-10' title paragraph and the following table
-    in the document body.
-
-    Returns (title_para_idx, table_element_idx) as indices into list(body).
-    We use table 2 = the plain Sondierschacht (no Altlasten columns).
+    Sucht Titel und Tabelle des Blocks 'Sondierschacht' in der Vorlage; gibt deren Positionen.
     """
     children = list(body)
     for i, child in enumerate(children):
@@ -352,11 +351,7 @@ def _find_schacht_template(body) -> tuple[int, int]:
 
 def _build_depth_rows(template_table, sounding: dict) -> list:
     """
-    Clone and fill the depth data rows.
-
-    The template table has 4 template depth rows (rows 9-12, 0-indexed).
-    We clone row 9 as a base for subsequent rows, then fill all.
-    Row 9 is the canonical template row (has '0.0' in cell 1).
+    Kopiert und füllt die Tiefenzeilen der Tabelle für eine Sondierung.
     """
     import xml.etree.ElementTree as ET
 
@@ -415,8 +410,17 @@ def build_sounding_block(
     sounding: dict,
 ) -> tuple:
     """
-    Return (title_paragraph, filled_table) for one sounding.
-    Both are deep copies of the templates with values substituted.
+    Erstellt Titel und ausgefüllte Tabelle für eine Sondierung (Kopien der Vorlage).
+
+    :param title_para_template: Titel-Absatz der Vorlage
+    :type title_para_template:  xml.etree.ElementTree.Element
+    :param table_template:      Tabelle der Vorlage
+    :type table_template:       xml.etree.ElementTree.Element
+    :param sounding:            Sondierung (aus :func:`read_gps`)
+    :type sounding:             dict
+
+    :return:                    (Titel, Tabelle)
+    :rtype:                     tuple
     """
     import xml.etree.ElementTree as ET
 
@@ -503,8 +507,15 @@ def generate(
     output_path: str,
 ) -> None:
     """
-    Main entry point: read inputs, clone+fill one block per sounding,
-    write output docx.
+    Erstellt die Sondierprotokolle: GPS-Datei lesen, pro Sondierung einen Block der Vorlage
+    kopieren und ausfüllen, als Word-Datei speichern.
+
+    :param gps_path:        GPS-Datei (.xlsx)
+    :type gps_path:         str
+    :param vorlage_path:    Vorlage (Vorlage_Sondierungen.docx)
+    :type vorlage_path:     str
+    :param output_path:     Ziel-Word-Datei
+    :type output_path:      str
     """
     import xml.etree.ElementTree as ET
     from zipfile import ZipFile
@@ -644,22 +655,25 @@ def generate(
 # ---------------------------------------------------------------------------
 
 def main():
+    """
+    Kommandozeile, siehe Modulbeschreibung.
+    """
     parser = argparse.ArgumentParser(
         description="Fill Sondierungsprotokoll template from GPS Excel data."
     )
     parser.add_argument(
         "--gps",
-        default="/mnt/user-data/uploads/250732_GPS_Datei_ergänzt.xlsx",
+        required=True,
         help="Path to GPS Excel file",
     )
     parser.add_argument(
         "--vorlage",
-        default="/mnt/user-data/uploads/Vorlage_Sondierungen.docx",
+        required=True,
         help="Path to Vorlage_Sondierungen.docx",
     )
     parser.add_argument(
         "--output",
-        default="/mnt/user-data/outputs/Sondierungen_filled.docx",
+        required=True,
         help="Output path for filled docx",
     )
     args = parser.parse_args()

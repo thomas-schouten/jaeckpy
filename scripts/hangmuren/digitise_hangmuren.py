@@ -83,24 +83,24 @@ from osgeo import gdal, ogr
 from scipy.ndimage import binary_erosion
 from tqdm import tqdm
 
-# Reusable helpers, moved out of this script. Import direction is one-way:
-#   geom_utils <- raster_utils <- dtm_utils;  pipeline_utils is independent.
-from geom_utils import (
+# Reusable helpers live in jaeckpy.geo. Import direction is one-way:
+#   geometry <- raster <- terrain;  pipeline is independent.
+from jaeckpy.geo.geometry import (
     buffer_geoms, dissolve_polygons, simplify_polygons, close_gaps,
     simplify_flush_to_source, enclosed_gap_fills, remove_holes, count_vertices,
     close_gaps_to_perimeter,
 )
-from raster_utils import (
+from jaeckpy.geo.raster import (
     resample_raster, create_mask_raster, mask_raster_by_reference,
     polygonize_mask_to_geoms, polygon_zonal_values, rasterize_polygons_with_ids,
     raster_footprint,
 )
-from dtm_utils import (
+from jaeckpy.geo.terrain import (
     build_terrain_context, derive_from_dtm,
     aspect_to_direction_index, walk_downslope,
     polygon_downslope_length_m, bridge_steep_mask,
 )
-from pipeline_utils import (
+from jaeckpy.geo.pipeline import (
     step_done, require_step, new_manifest, record, save_manifest,
     save_vector_checkpoint, load_vector_checkpoint, visualize_result,
 )

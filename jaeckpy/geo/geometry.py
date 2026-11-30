@@ -10,7 +10,7 @@ Abhängigkeiten innerhalb von ``jaeckpy.geo`` laufen nur in eine Richtung::
 
 # Standard libraries
 import logging
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple, TypeAlias
 
 # Third-party libraries
 from shapely.geometry import Polygon, MultiPolygon
@@ -26,7 +26,7 @@ except ImportError:  # shapely < 2.0
 log = logging.getLogger("downslope_strip.geom")
 
 # Type aliases
-Geom = BaseGeometry
+Geom: TypeAlias = BaseGeometry
 
 
 # ----------------------------------------------------------------------
@@ -433,6 +433,7 @@ def close_gaps_to_perimeter(
     tree = _sliver_index(list(geoms))
 
     for sliver in slivers:
+        candidates: Sequence[int]
         if tree is not None:
             candidates = [int(i) for i in tree.query(sliver)]
         else:

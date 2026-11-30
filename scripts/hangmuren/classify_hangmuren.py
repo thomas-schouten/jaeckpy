@@ -17,7 +17,7 @@ way and each piece re-attached to the AG piece it was grown from.
 Every numbered step writes a checkpoint GeoPackage. Set START_STEP to resume
 from a saved step instead of rerunning everything.
 
-Depends on the pipeline modules dtm_utils and geom_utils.
+Depends on jaeckpy.geo.terrain and jaeckpy.geo.geometry.
 """
 
 # %%
@@ -33,11 +33,12 @@ import geopandas as gpd
 import matplotlib.pyplot as plt
 from osgeo import gdal
 from shapely.geometry import box
-from typing import List, Tuple, Union, ArrayLike
-from 
+from typing import List, Tuple, Union
 
-from dtm_utils import aspect_to_direction_index, walk_downslope
-from geom_utils import split_into_parts, make_valid, dissolve_geoms
+from numpy.typing import ArrayLike
+
+from jaeckpy.geo.terrain import aspect_to_direction_index, walk_downslope
+from jaeckpy.geo.geometry import split_into_parts, make_valid, dissolve_geoms
 
 gdal.UseExceptions()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)-7s  %(message)s",

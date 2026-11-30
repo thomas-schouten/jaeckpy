@@ -36,17 +36,14 @@ def geocode(address: str) -> Tuple[float, float, str]:
 
     :raises IndexError: wenn die Adresse nicht gefunden wird
     """
-    response = _requests.get(
-        GEOCODING_URL,
-        params = {
-            "searchText": address,
-            "type": "locations",
-            "origins": "address",
-            "sr": "2056",
-            "limit": 1,
-        },
-        timeout = 20,
-    )
+    params: Dict[str, Union[str, int]] = {
+        "searchText": address,
+        "type": "locations",
+        "origins": "address",
+        "sr": "2056",
+        "limit": 1,
+    }
+    response = _requests.get(GEOCODING_URL, params=params, timeout=20)
     response.raise_for_status()
 
     attrs = response.json()["results"][0]["attrs"]

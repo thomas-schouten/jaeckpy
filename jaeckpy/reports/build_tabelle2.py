@@ -1,10 +1,10 @@
 """
-build_tabelle2.py
-==================
-Builds the Tabelle 2 (Baugrundwerte für ungestörte Verhältnisse) XML,
-matching the exact column widths, cell styling, and category/row
-layout of Untergrund_vorlage.docx.
+Erstellt Tabelle 2 (Baugrundwerte für ungestörte Verhältnisse) als Word-XML, mit denselben
+Spaltenbreiten, Zellformaten und Kategoriezeilen wie in Untergrund_vorlage.docx.
 """
+
+# Standard libraries
+from typing import Any, Dict, Optional, Sequence
 
 
 def esc(s):
@@ -108,6 +108,15 @@ def _category_row():
 
 
 def category_row(category_name: str) -> str:
+    """
+    Kursive Kategoriezeile (Schichtname) von Tabelle 2 als XML.
+
+    :param category_name:   Schichtname
+    :type category_name:    str
+
+    :return:                XML
+    :rtype:                 str
+    """
     label_cell = (
         f'        <w:tc><w:tcPr><w:tcW w:w="2551" w:type="dxa"/>'
         f'<w:tcBorders>'
@@ -142,7 +151,33 @@ def category_row(category_name: str) -> str:
             + '      </w:tr>\n')
 
 
-def data_row(material_desc: str, raumlast, kohaesion, phi, me, me_prime) -> str:
+def data_row(
+        material_desc: str,
+        raumlast: Any,
+        kohaesion: Any,
+        phi: Any,
+        me: Any,
+        me_prime: Any,
+    ) -> str:
+    """
+    Datenzeile von Tabelle 2 als XML.
+
+    :param material_desc:   Bodenbeschreibung
+    :type material_desc:    str
+    :param raumlast:        Raumlast
+    :type raumlast:         str
+    :param kohaesion:       Kohäsion
+    :type kohaesion:        str
+    :param phi:             Reibungswinkel
+    :type phi:              str
+    :param me:              ME-Wert
+    :type me:               str
+    :param me_prime:        ME'-Wert
+    :type me_prime:         str
+
+    :return:                XML
+    :rtype:                 str
+    """
     def desc_cell():
         return (
             f'        <w:tc><w:tcPr><w:tcW w:w="2551" w:type="dxa"/>'
@@ -189,15 +224,17 @@ def data_row(material_desc: str, raumlast, kohaesion, phi, me, me_prime) -> str:
             + '      </w:tr>\n')
 
 
-def build_tabelle2(layer_results: list) -> str:
+def build_tabelle2(layer_results: Sequence[Optional[Dict[str, Any]]]) -> str:
     """
-    layer_results: list of dicts as returned by estimate_baugrundwerte().
-    Each distinct 'category' (the layer label, e.g. 'verschwemmte Moräne'
-    vs 'Moräne') gets its own italic header row, even if two categories
-    end up with identical Baugrundwerte values. The Bodenbeschreibung
-    column always shows the actual observed 'material_desc', never the
-    matched template/historical row's description.
-    Skips entries that are None (no match found).
+    Erstellt Tabelle 2 aus den Zeilen von ``baugrundwerte.estimate_baugrundwerte``. Jede
+    Kategorie (Schichtname) erhält eine eigene Kategoriezeile; als Bodenbeschreibung steht
+    immer die beobachtete Beschreibung. None-Einträge (kein Treffer) werden übersprungen.
+
+    :param layer_results:   Zeilen
+    :type layer_results:    list of dict
+
+    :return:                XML der Tabelle
+    :rtype:                 str
     """
     caption = (
         '    <w:p><w:pPr><w:pStyle w:val="Beschriftung"/>'

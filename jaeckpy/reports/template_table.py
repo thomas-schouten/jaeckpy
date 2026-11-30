@@ -1,8 +1,6 @@
 """
-Static reference table from Untergrund_vorlage.docx (Tabelle 2).
-Each row: material description + per-parameter (extreme, mean) tuples,
-matching the template's '(Xextr) Xm' notation, e.g. "(10) 15" -> (10, 15).
-None = '-' (not applicable, e.g. ME for non-cohesive surface layers)
+Referenztabelle aus Untergrund_vorlage.docx (Tabelle 2): pro Zeile Bodenbeschreibung und
+Kennwerte als (Extremwert, Mittelwert), wie "(10) 15" in der Vorlage. None = "-" (nicht anwendbar).
 """
 
 TEMPLATE_TABLE = {
