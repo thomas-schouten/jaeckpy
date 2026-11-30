@@ -1,5 +1,5 @@
 """
-Pump tests: logarithmic fit through two points (e.g. drawdown vs. distance from the pump).
+Pumpversuche: logarithmische Kurve durch zwei Punkte (z.B. Wasserspiegel gegen Distanz zur Pumpstelle).
 """
 
 # Standard libraries
@@ -22,21 +22,21 @@ def log_curve_through_two_points(
         y2: float,
     ) -> Tuple[float, float]:
     """
-    Function to fit y = a * ln(x) + b through two points.
+    Legt die Kurve y = a · ln(x) + b durch zwei Punkte.
 
-    :param x1:          x of the first point (> 0)
+    :param x1:          x des ersten Punkts (> 0)
     :type x1:           float
-    :param y1:          y of the first point
+    :param y1:          y des ersten Punkts
     :type y1:           float
-    :param x2:          x of the second point (> 0, different from x1)
+    :param x2:          x des zweiten Punkts (> 0, verschieden von x1)
     :type x2:           float
-    :param y2:          y of the second point
+    :param y2:          y des zweiten Punkts
     :type y2:           float
 
-    :return:            coefficients a, b
+    :return:            Koeffizienten a, b
     :rtype:             tuple of float
 
-    :raises ValueError: if an x value is not positive or both are equal
+    :raises ValueError: wenn ein x nicht positiv ist oder beide gleich sind
     """
     if x1 <= 0 or x2 <= 0:
         raise ValueError("x values must be positive for logarithmic fitting.")
@@ -52,18 +52,18 @@ def log_curve_through_two_points(
 
 class PumpTestFitting:
     """
-    Class that fits a logarithmic curve y = a * ln(x) + b through two data points.
+    Logarithmische Kurve y = a · ln(x) + b durch zwei Messpunkte.
 
-    Typical use: relating the distance from the pump (x) to the groundwater level (y) in a
-    pump test, or any other two-point log-linear relationship.
+    Typische Anwendung: Grundwasserspiegel (y) in Abhängigkeit der Distanz zur
+    Pumpstelle (x) bei einem Pumpversuch.
 
-    :param x1:          x of the first point (> 0)
+    :param x1:          x des ersten Punkts (> 0)
     :type x1:           float
-    :param y1:          y of the first point
+    :param y1:          y des ersten Punkts
     :type y1:           float
-    :param x2:          x of the second point (> 0, different from x1)
+    :param x2:          x des zweiten Punkts (> 0, verschieden von x1)
     :type x2:           float
-    :param y2:          y of the second point
+    :param y2:          y des zweiten Punkts
     :type y2:           float
     """
     def __init__(
@@ -86,15 +86,15 @@ class PumpTestFitting:
 
     def evaluate(self, x: ArrayLike) -> _numpy.ndarray:
         """
-        Function to evaluate the curve.
+        Berechnet y für gegebene x.
 
-        :param x:           x value(s), all > 0
+        :param x:           x-Wert(e), alle > 0
         :type x:            float, numpy.ndarray
 
-        :return:            y value(s)
+        :return:            y-Wert(e)
         :rtype:             numpy.ndarray
 
-        :raises ValueError: if an x value is not positive
+        :raises ValueError: wenn ein x nicht positiv ist
         """
         x_arr = _numpy.asarray(x, dtype=float)
         if _numpy.any(x_arr <= 0):
@@ -103,15 +103,15 @@ class PumpTestFitting:
 
     def inverse(self, y: ArrayLike) -> _numpy.ndarray:
         """
-        Function to find the x value(s) for given y value(s).
+        Berechnet x für gegebene y (z.B. die Distanz, in der eine Isohypse liegt).
 
-        :param y:           y value(s)
+        :param y:           y-Wert(e)
         :type y:            float, numpy.ndarray
 
-        :return:            x value(s)
+        :return:            x-Wert(e)
         :rtype:             numpy.ndarray
 
-        :raises ValueError: if the curve is flat (a = 0)
+        :raises ValueError: wenn die Kurve flach ist (a = 0)
         """
         if self.a == 0:
             raise ValueError("Slope 'a' is zero — curve is flat, no unique x exists.")
@@ -123,14 +123,14 @@ class PumpTestFitting:
             verbose: bool = True,
         ) -> Dict[float, float]:
         """
-        Function to compute the distance from the pump for each isohypse (y value).
+        Berechnet für jede Isohypse die Distanz zur Pumpstelle.
 
-        :param isohypses:   isohypse(s) in m ü.M.
+        :param isohypses:   Isohypse(n) in m ü.M.
         :type isohypses:    float, list of float
-        :param verbose:     whether to print the table (default: True)
+        :param verbose:     Tabelle ausgeben (Standard: True)
         :type verbose:      bool
 
-        :return:            {isohypse: distance}
+        :return:            {Isohypse: Distanz}
         :rtype:             dict
         """
         results: Dict[float, float] = {}
@@ -154,20 +154,20 @@ class PumpTestFitting:
             show: bool = True,
         ) -> Tuple[Figure, Axes]:
         """
-        Function to plot the fitted curve, optionally with isohypses marked.
+        Zeichnet die Kurve, optional mit markierten Isohypsen.
 
-        :param x_min:       lower x limit (default: None, half the smaller input x)
+        :param x_min:       untere x-Grenze (Standard: halbes kleineres x der Messpunkte)
         :type x_min:        float
-        :param x_max:       upper x limit (default: None, twice the larger input x)
+        :param x_max:       obere x-Grenze (Standard: doppeltes grösseres x)
         :type x_max:        float
-        :param highlight_y: isohypse(s) to mark; also prints the distance table (default: None)
+        :param highlight_y: zu markierende Isohypse(n); gibt auch die Distanztabelle aus (Standard: None)
         :type highlight_y:  float, list of float
-        :param ax:          axes to plot on (default: None, a new figure)
+        :param ax:          Achse zum Zeichnen (Standard: None, neue Figur)
         :type ax:           matplotlib.axes.Axes
-        :param show:        whether to call plt.show() (default: True)
+        :param show:        plt.show() aufrufen (Standard: True)
         :type show:         bool
 
-        :return:            figure and axes
+        :return:            Figur und Achse
         :rtype:             tuple of (matplotlib.figure.Figure, matplotlib.axes.Axes)
         """
         x_min = x_min or max(0.01, min(self.x1, self.x2) * 0.5)

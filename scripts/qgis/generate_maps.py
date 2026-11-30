@@ -1,10 +1,11 @@
 # Load packages
 import sys
 import importlib
-sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy\jaeckpy_qgis")
+sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy")   # repo root (contains the jaeckpy package)
 
-import functions
-importlib.reload(functions)   # ← IMPORTANT
+import jaeckpy
+jaeckpy.reload()                 # ← IMPORTANT: picks up changes to jaeckpy without restarting QGIS
+from jaeckpy import QGis as functions
 
 # Get all rectangles
 rectangles = functions.get_rectangles("Kartenblaetter")

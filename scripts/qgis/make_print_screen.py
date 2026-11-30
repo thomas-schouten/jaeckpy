@@ -4,10 +4,11 @@ import sys
 import geopandas as gpd
 import pandas as pd
 
-sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy\jaeckpy_qgis")
+sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy")   # repo root (contains the jaeckpy package)
 
-import functions
-importlib.reload(functions)   # ← IMPORTANT
+import jaeckpy
+jaeckpy.reload()                 # ← IMPORTANT: picks up changes to jaeckpy without restarting QGIS
+from jaeckpy import QGis as functions
 
 # PROJ_DIR = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\241023 Revision GK Greifensee"
 # standortblaetter = pd.read_excel(os.path.join(PROJ_DIR, "3 Untersuchungen", "Standortblaetter.xlsx"))

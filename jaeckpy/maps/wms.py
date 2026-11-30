@@ -1,3 +1,7 @@
+"""
+WMS-Hintergrundkarten (swisstopo, Kanton Zürich) laden, mit Zwischenspeicher.
+"""
+
 # Standard libraries
 import hashlib
 from dataclasses import dataclass, field, replace
@@ -20,24 +24,27 @@ DEFAULT_CACHE_DIR: Path = Path(".wms_cache")
 @dataclass(frozen=True)
 class Background:
     """
-    Class that describes a WMS map to draw as a background.
+    Beschreibung einer WMS-Karte als Hintergrund.
 
-    :param url:             WMS endpoint
+    :param url:             WMS-Adresse
     :type url:              str
-    :param layers:          WMS layer names, drawn in order (first = bottom)
+    :param layers:          WMS-Ebenen, in dieser Reihenfolge gezeichnet (erste = unten)
     :type layers:           list of str
-    :param version:         WMS version; "1.1.1" avoids axis-order problems on some servers (default: "1.3.0")
+    :param version:         WMS-Version; "1.1.1" vermeidet Achsen-Probleme bei manchen Servern
+                            (Standard: "1.3.0")
     :type version:          str
-    :param transparent:     request a transparent background (default: True)
+    :param transparent:     transparenter Hintergrund (Standard: True)
     :type transparent:      bool
-    :param alpha:           opacity in the plot (default: 1.0)
+    :param alpha:           Deckkraft in der Karte (Standard: 1.0)
     :type alpha:            float
-    :param zorder:          drawing order in the plot (default: 0)
+    :param zorder:          Zeichenreihenfolge (Standard: 0)
     :type zorder:           float
-    :param attribution:     source note printed on the map (default: "")
+    :param attribution:     Quellenangabe auf der Karte (Standard: "")
     :type attribution:      str
-    :param crs:             coordinate reference system (default: "EPSG:2056", LV95)
+    :param crs:             Koordinatensystem (Standard: "EPSG:2056", LV95)
     :type crs:              str
+    :param extra_params:    zusätzliche WMS-Parameter (Standard: keine)
+    :type extra_params:     dict
     """
     url: str
     layers: List[str]
@@ -51,12 +58,12 @@ class Background:
 
     def with_options(self, **changes: Any) -> "Background":
         """
-        Function to return a copy with some fields changed, e.g. ``alpha=0.3``.
+        Gibt eine Kopie mit geänderten Feldern zurück, z.B. ``alpha=0.3``.
 
-        :param changes:     fields to change
+        :param changes:     zu ändernde Felder
         :type changes:      Any
 
-        :return:            modified copy
+        :return:            geänderte Kopie
         :rtype:             Background
         """
         return replace(self, **changes)
@@ -102,17 +109,18 @@ def get_background(
         **changes: Any,
     ) -> Background:
     """
-    Function to look up a background preset by name and optionally change some fields.
+    Gibt eine Hintergrund-Vorlage aus ``BACKGROUNDS`` zurück, optional mit geänderten Feldern.
 
-    :param background:  name of a preset in ``BACKGROUNDS`` or a `Background`
+    :param background:  Name der Vorlage ("cadastral", "gw_zh", "gw_zh_isohypsen", "orthophoto",
+                        "lk25") oder ein `Background`
     :type background:   str, Background
-    :param changes:     fields to change, e.g. ``alpha=0.3`` or ``layers=[...]``
+    :param changes:     zu ändernde Felder, z.B. ``alpha=0.3`` oder ``layers=[...]``
     :type changes:      Any
 
-    :return:            background description
+    :return:            Hintergrund
     :rtype:             Background
 
-    :raises KeyError:   for an unknown preset name
+    :raises KeyError:   bei unbekanntem Namen
     """
     if isinstance(background, str):
         if background not in BACKGROUNDS:
@@ -132,28 +140,28 @@ def get_wms(
         timeout: float = 60,
     ) -> _Image.Image:
     """
-    Function to fetch a WMS GetMap image for a map extent.
-    Images are cached on disk, so re-running a cell does not hit the server again.
+    Lädt ein WMS-Bild für einen Kartenausschnitt. Bilder werden auf der Festplatte
+    zwischengespeichert, damit ein erneutes Ausführen den Server nicht wieder abfragt.
 
-    :param background:      background description
+    :param background:      Hintergrund
     :type background:       Background
-    :param extent:          map extent (xmin, xmax, ymin, ymax) in the background's CRS
+    :param extent:          Ausschnitt (xmin, xmax, ymin, ymax)
     :type extent:           tuple of float
-    :param width:           image width in pixels
+    :param width:           Bildbreite in Pixel
     :type width:            int
-    :param height:          image height in pixels
+    :param height:          Bildhöhe in Pixel
     :type height:           int
-    :param image_format:    WMS image format (default: "image/png")
+    :param image_format:    Bildformat (Standard: "image/png")
     :type image_format:     str
-    :param cache_dir:       folder for cached images; None to disable caching (default: ".wms_cache")
+    :param cache_dir:       Ordner für den Zwischenspeicher; None = ohne (Standard: ".wms_cache")
     :type cache_dir:        str, pathlib.Path
-    :param timeout:         request timeout in s (default: 60)
+    :param timeout:         maximale Wartezeit in s (Standard: 60)
     :type timeout:          float
 
-    :return:                RGBA image
+    :return:                Bild (RGBA)
     :rtype:                 PIL.Image.Image
 
-    :raises RuntimeError:   if the server returns an error instead of an image
+    :raises RuntimeError:   wenn der Server eine Fehlermeldung statt eines Bilds liefert
     """
     xmin, xmax, ymin, ymax = extent
     params: Dict[str, Union[str, int]] = {

@@ -1,6 +1,5 @@
 """
-High-level class for loading, correcting, inspecting and mapping groundwater
-monitoring data from Jäckli-format Excel files.
+Grundwassermessungen aus Excel-Dateien im Jäckli-Format laden, korrigieren, darstellen und als Isohypsenkarte zeichnen.
 """
 
 from __future__ import annotations
@@ -58,15 +57,15 @@ def _gwsp_discover_wells(
         name_row: Row,
     ) -> Tuple[List[str], List[int], List[int]]:
     """
-    Function to find the wells in the name row of the hand-measurement sheet.
+    Sucht die Messstellen in der Namenszeile (Zeile 8) des Handmessungs-Blatts.
 
-    :param name_row:    row with the well names (row 8 of the sheet)
+    :param name_row:    Zeile mit den Messstellennamen
     :type name_row:     list
 
-    :return:            well names, columns of the levels (Kote), columns of the depths (Abstich)
+    :return:            Namen, Spalten der Koten, Spalten der Abstiche
     :rtype:             tuple of (list of str, list of int, list of int)
 
-    :raises ValueError: if no well names are found
+    :raises ValueError: wenn keine Messstellen gefunden werden
     """
     well_names, kote_cols = [], []
     col = _GWSP_COLS["wells_start"]
@@ -91,16 +90,16 @@ def _gwsp_build_metadata(
         kote_cols: List[int],
     ) -> Dict[str, WellMetadata]:
     """
-    Function to read the per-well header (coordinates, levels, statistics) of the hand-measurement sheet.
+    Liest den Kopf des Handmessungs-Blatts pro Messstelle (Koordinaten, OKT, OKR, Statistik, ...).
 
-    :param all_rows:    all rows of the sheet
+    :param all_rows:    alle Zeilen des Blatts
     :type all_rows:     list of list
-    :param well_names:  well names
+    :param well_names:  Namen der Messstellen
     :type well_names:   list of str
-    :param kote_cols:   columns of the wells
+    :param kote_cols:   Spalten der Messstellen
     :type kote_cols:    list of int
 
-    :return:            metadata per well
+    :return:            Metadaten pro Messstelle
     :rtype:             dict
     """
     def vals(row_key: str, numeric: bool = True) -> List[Any]:
@@ -138,19 +137,19 @@ def _gwsp_build_dataframe(
         abstich_cols: List[int],
     ) -> pd.DataFrame:
     """
-    Function to build a tidy table of the hand measurements.
+    Erstellt eine Tabelle der Handmessungen: eine Zeile pro Messdatum mit datetime,
+    Witterung, Visum sowie {Messstelle}_kote und {Messstelle}_abstich.
 
-    :param all_rows:        all rows of the sheet
+    :param all_rows:        alle Zeilen des Blatts
     :type all_rows:         list of list
-    :param well_names:      well names
+    :param well_names:      Namen der Messstellen
     :type well_names:       list of str
-    :param kote_cols:       columns of the levels (Kote)
+    :param kote_cols:       Spalten der Koten
     :type kote_cols:        list of int
-    :param abstich_cols:    columns of the depths (Abstich)
+    :param abstich_cols:    Spalten der Abstiche
     :type abstich_cols:     list of int
 
-    :return:                one row per measurement date: datetime, Witterung, Visum,
-                            {well}_kote and {well}_abstich
+    :return:                Handmessungen
     :rtype:                 pandas.DataFrame
     """
     records = []
@@ -182,26 +181,26 @@ def _gwsp_build_dataframe(
 
 class GroundwaterData:
     """
-    Class that contains groundwater monitoring data from Jaeckli-format Excel files.
+    Grundwassermessungen aus Excel-Dateien im Jäckli-Format.
 
-    Workflow:
+    Ablauf:
 
-    1.  Instantiate (optionally pass a hand-measurement file straight away).
-    2.  Load logger time series with :meth:`load_loggers`.
-    3.  Apply the depth correction with :meth:`correct_depth`.
-    4.  Inspect the results via the attributes, :meth:`summary` and the plotting methods,
-        including true-to-scale isohypse maps with :meth:`plot_isohypsen_map`.
+    1.  Objekt erstellen (optional direkt mit der Handmessungs-Datei).
+    2.  Loggerdaten laden mit :meth:`load_loggers`.
+    3.  Logger auf die Handmessungen eichen mit :meth:`correct_depth`.
+    4.  Auswerten mit den Attributen, :meth:`summary` und den Grafik-Methoden,
+        z.B. einer massstäblichen Isohypsenkarte mit :meth:`plot_isohypsen_map`.
 
-    Attributes:
+    Attribute:
 
-    - ``metadata`` (dict or None): per-well header info parsed from the hand-measurement sheet.
-    - ``hand_measurements`` (pandas.DataFrame or None): hand measurements (kote + abstich per well).
-    - ``loggers`` (dict of pandas.DataFrame): logger time series keyed by well code, e.g. ``"KB08-02"``.
+    - ``metadata``: Kopfdaten pro Messstelle (Koordinaten, OKT, OKR, Statistik, ...)
+    - ``hand_measurements``: Handmessungen (Kote und Abstich pro Messstelle)
+    - ``loggers``: Logger-Zeitreihen pro Logger, z.B. ``"KB08-02"`` oder ``"KB08-02_a"``
 
-    :param handmessungen_file:  path to the hand-measurement Excel file; can also be loaded later
-                                with :meth:`load_hand_measurements` (default: None)
+    :param handmessungen_file:  Excel-Datei mit den Handmessungen; kann auch später mit
+                                :meth:`load_hand_measurements` geladen werden (Standard: None)
     :type handmessungen_file:   str, pathlib.Path
-    :param sheet:               sheet name inside the file (default: "Abstichmessungen")
+    :param sheet:               Tabellenblatt (Standard: "Abstichmessungen")
     :type sheet:                str
     """
     def __init__(
@@ -226,14 +225,14 @@ class GroundwaterData:
             sheet: str = "Abstichmessungen",
         ) -> GroundwaterData:
         """
-        Function to parse the hand-measurement data from a Jaeckli Excel file.
+        Liest die Handmessungen und Kopfdaten aus einer Jäckli-Excel-Datei.
 
-        :param filepath:    path to the .xlsx file
+        :param filepath:    Excel-Datei (.xlsx)
         :type filepath:     str, pathlib.Path
-        :param sheet:       sheet name (default: "Abstichmessungen")
+        :param sheet:       Tabellenblatt (Standard: "Abstichmessungen")
         :type sheet:        str
 
-        :return:            self (for method chaining)
+        :return:            self (für Verkettung)
         :rtype:             GroundwaterData
         """
         all_rows = _load_sheet(filepath, sheet)
@@ -253,19 +252,20 @@ class GroundwaterData:
             **read_excel_kwargs: Any,
         ) -> GroundwaterData:
         """
-        Function to load logger Excel files from a directory.
+        Lädt Logger-Exporte (.xlsx) aus einem Ordner. Gibt es mehrere Dateien pro Messstelle,
+        erhalten sie die Namen ``<Messstelle>_a``, ``<Messstelle>_b``, ...
 
-        :param directory:           folder containing the .xlsx logger files
+        :param directory:           Ordner mit den Logger-Dateien
         :type directory:            str, pathlib.Path
-        :param filenames:           filename fragments to match, e.g. ["KB08-02", "KB09-01"]
+        :param filenames:           Teile der Dateinamen, z.B. ["KB08-02", "KB09-01"]
         :type filenames:            list of str
-        :param read_excel_kwargs:   keyword arguments for pandas.read_excel (header is fixed to 1)
+        :param read_excel_kwargs:   weitere Argumente für pandas.read_excel (header ist fix 1)
         :type read_excel_kwargs:    Any
 
-        :return:                    self (for method chaining)
+        :return:                    self (für Verkettung)
         :rtype:                     GroundwaterData
 
-        :raises FileNotFoundError:  if the directory or a matching file does not exist
+        :raises FileNotFoundError:  wenn der Ordner oder eine Datei fehlt
         """
         directory_path = Path(directory)
         if not directory_path.exists():
@@ -313,25 +313,25 @@ class GroundwaterData:
             output_col: str = "gw_table",
         ) -> None:
         """
-        Function to correct the logger depths onto the hand-measurement datum.
+        Eicht die Loggerdaten auf die Handmessungen (Kote in m ü.M.) und schreibt das Resultat
+        in eine neue Spalte.
 
-        - One datetime: constant offset across the whole series.
-        - Several: offset interpolated linearly between them, held constant before the
-          first and after the last.
+        - Ein Zeitpunkt: konstante Verschiebung der ganzen Zeitreihe.
+        - Mehrere Zeitpunkte: Verschiebung linear dazwischen interpoliert, davor und danach konstant.
 
-        Each reference date is matched to the nearest hand measurement and the nearest
-        logger sample, so exact matches are not needed.
+        Pro Zeitpunkt wird die nächstgelegene Handmessung und der nächstgelegene Loggerwert
+        verwendet; die Zeiten müssen also nicht exakt übereinstimmen.
 
-        :param date_times:  reference date(s)
+        :param date_times:  Eichzeitpunkt(e)
         :type date_times:   str, datetime.datetime, pandas.Timestamp, list
-        :param depth_col:   raw depth column in the logger tables (default: "depth")
+        :param depth_col:   Spalte mit den Rohwerten des Loggers (Standard: "depth")
         :type depth_col:    str
-        :param ref_suffix:  suffix of the level columns in the hand measurements (default: "_kote")
+        :param ref_suffix:  Endung der Kote-Spalten der Handmessungen (Standard: "_kote")
         :type ref_suffix:   str
-        :param output_col:  name of the column added to each logger table (default: "gw_table")
+        :param output_col:  neue Spalte mit dem Grundwasserspiegel (Standard: "gw_table")
         :type output_col:   str
 
-        :raises ValueError: if the hand measurements are not loaded
+        :raises ValueError: wenn die Handmessungen nicht geladen sind
         """
         if self.hand_measurements is None:
             raise ValueError(
@@ -379,21 +379,21 @@ class GroundwaterData:
             **kwargs: Any,
         ) -> Axes:
         """
-        Function to plot the logger series of a well.
+        Zeichnet die Logger-Zeitreihe einer Messstelle.
 
-        :param well:    logger key, e.g. "KB08-02"
-        :type well:     str
-        :param ax:      axes to plot on (default: None, a new figure)
-        :type ax:       matplotlib.axes.Axes
-        :param col:     column to plot (default: "gw_table")
-        :type col:      str
-        :param kwargs:  keyword arguments for ax.plot()
-        :type kwargs:   Any
+        :param well:        Logger, z.B. "KB08-02" oder "KB08-02_a"
+        :type well:         str
+        :param ax:          Achse (Standard: None, neue Figur)
+        :type ax:           matplotlib.axes.Axes
+        :param col:         Spalte (Standard: "gw_table")
+        :type col:          str
+        :param kwargs:      weitere Argumente für ax.plot()
+        :type kwargs:       Any
 
-        :return:        axes containing the plot
-        :rtype:         matplotlib.axes.Axes
+        :return:            die Achse
+        :rtype:             matplotlib.axes.Axes
 
-        :raises KeyError: if there is no logger for the well
+        :raises KeyError:   wenn es den Logger nicht gibt
         """
         if ax is None:
             fig, ax = plt.subplots(figsize=(10, 5))
@@ -422,22 +422,22 @@ class GroundwaterData:
             **kwargs: Any,
         ) -> Axes:
         """
-        Function to plot the hand measurements of a well.
+        Zeichnet die Handmessungen einer Messstelle als Punkte.
 
-        :param well:        well name, e.g. "KB08-02"
+        :param well:        Messstelle, z.B. "KB08-02"
         :type well:         str
-        :param ax:          axes to plot on (default: None, a new figure)
+        :param ax:          Achse (Standard: None, neue Figur)
         :type ax:           matplotlib.axes.Axes
-        :param datetime:    if given, only the measurement closest to this time is plotted (default: None)
+        :param datetime:    nur die Messung, die diesem Zeitpunkt am nächsten liegt (Standard: alle)
         :type datetime:     str, datetime.datetime, pandas.Timestamp
-        :param kwargs:      keyword arguments for ax.scatter()
+        :param kwargs:      weitere Argumente für ax.scatter()
         :type kwargs:       Any
 
-        :return:            axes containing the plot
+        :return:            die Achse
         :rtype:             matplotlib.axes.Axes
 
-        :raises ValueError: if the hand measurements are not loaded
-        :raises KeyError:   if the well is unknown
+        :raises ValueError: wenn die Handmessungen nicht geladen sind
+        :raises KeyError:   wenn es die Messstelle nicht gibt
         """
         if ax is None:
             fig, ax = plt.subplots(figsize=(10, 5))
@@ -477,28 +477,27 @@ class GroundwaterData:
             verbose: bool = True,
         ) -> pd.DataFrame:
         """
-        Function to get the water levels of all wells at one moment as a points table
-        (x, y, z, label, date, source) for jaeckpy.Maps.
+        Gibt den Grundwasserspiegel aller Messstellen zu einem Zeitpunkt als Punkttabelle
+        (x, y, z, label, date, source) zurück, z.B. für eine Isohypsenkarte.
 
-        :param when:        date/time, e.g. "14.07.2017 10:00"; per well the nearest measurement is used.
-                            Alternatively "Minimum", "Mittelwert", "Median" or "Maximum" for the
-                            statistics in the hand-measurement sheet.
+        :param when:        Zeitpunkt, z.B. "14.07.2017 10:00" (pro Messstelle gilt die nächstgelegene
+                            Messung), oder "Minimum", "Mittelwert", "Median", "Maximum" für die
+                            Statistik im Handmessungs-Blatt
         :type when:         str, datetime.datetime, pandas.Timestamp
-        :param source:      "logger" for the corrected logger series (run :meth:`correct_depth` first),
-                            "hand" for the hand measurements, "auto" for the logger where available,
-                            else the hand measurement (default: "auto")
+        :param source:      "logger" (korrigierte Loggerdaten), "hand" (Handmessungen) oder "auto"
+                            (Logger falls vorhanden, sonst Handmessung) (Standard: "auto")
         :type source:       str
-        :param tolerance:   maximum time between `when` and the measurement used, e.g. "1D" or "6h";
-                            None for no limit (default: "3D")
+        :param tolerance:   maximaler zeitlicher Abstand zur Messung, z.B. "1D" oder "6h";
+                            None = beliebig (Standard: "3D")
         :type tolerance:    str
-        :param wells:       subset of wells (default: None, all wells)
+        :param wells:       nur diese Messstellen (Standard: alle)
         :type wells:        list of str
-        :param logger_col:  logger column with the corrected level (default: "gw_table")
+        :param logger_col:  Logger-Spalte mit dem korrigierten Wasserspiegel (Standard: "gw_table")
         :type logger_col:   str
-        :param verbose:     whether to print which value each well gets (default: True)
+        :param verbose:     ausgeben, welcher Wert pro Messstelle verwendet wird (Standard: True)
         :type verbose:      bool
 
-        :return:            points table with columns x, y, z, label, date, source
+        :return:            Punkttabelle
         :rtype:             pandas.DataFrame
         """
         from .. import maps as _maps
@@ -523,24 +522,26 @@ class GroundwaterData:
             **rbf_kwargs: Any,
         ) -> maps.Surface:
         """
-        Function to fit the groundwater table at one moment (see :meth:`to_points`).
+        Interpoliert den Grundwasserspiegel zu einem Zeitpunkt als Fläche (siehe :meth:`to_points`).
 
-        :param when:        date/time or "Minimum"/"Mittelwert"/"Median"/"Maximum"
+        :param when:        Zeitpunkt, z.B. "14.07.2017 10:00" (pro Messstelle gilt die nächstgelegene
+                            Messung), oder "Minimum", "Mittelwert", "Median", "Maximum" für die
+                            Statistik im Handmessungs-Blatt
         :type when:         str, datetime.datetime, pandas.Timestamp
-        :param method:      "plane" for a least-squares plane, "rbf" for scipy's RBFInterpolator
-                            (default: "plane")
-        :type method:       str
-        :param source:      "auto", "logger" or "hand" (default: "auto")
+        :param source:      "logger" (korrigierte Loggerdaten), "hand" (Handmessungen) oder "auto"
+                            (Logger falls vorhanden, sonst Handmessung) (Standard: "auto")
         :type source:       str
-        :param tolerance:   maximum time between `when` and the measurement used (default: "3D")
+        :param tolerance:   maximaler zeitlicher Abstand zur Messung, z.B. "1D" oder "6h";
+                            None = beliebig (Standard: "3D")
         :type tolerance:    str
-        :param wells:       subset of wells (default: None, all wells)
+        :param wells:       nur diese Messstellen (Standard: alle)
         :type wells:        list of str
-        :param rbf_kwargs:  keyword arguments for scipy.interpolate.RBFInterpolator, e.g. kernel,
-                            degree, smoothing, epsilon (method="rbf" only)
+        :param method:      "plane" (Ausgleichsebene) oder "rbf" (Spline durch alle Punkte) (Standard: "plane")
+        :type method:       str
+        :param rbf_kwargs:  weitere Argumente für scipy RBFInterpolator, z.B. kernel, smoothing
         :type rbf_kwargs:   Any
 
-        :return:            fitted surface; call it as surface(x, y), see surface.summary() and surface.dip()
+        :return:            Fläche; ``surface(x, y)`` gibt die Kote, ``surface.dip()`` die Fliessrichtung
         :rtype:             jaeckpy.Maps.Surface
         """
         from .. import maps as _maps
@@ -565,44 +566,45 @@ class GroundwaterData:
             **rbf_kwargs: Any,
         ) -> Tuple[maps.MapPlot, Optional[maps.Surface]]:
         """
-        Function to make a true-to-scale map of the groundwater table at one moment:
-        WMS backgrounds, isohypses of the fitted surface, labelled wells, legend and scale.
+        Zeichnet eine massstäbliche Karte des Grundwasserspiegels zu einem Zeitpunkt:
+        WMS-Hintergründe, Isohypsen, beschriftete Messstellen, Legende und Massstab.
 
-        :param when:            date/time or "Minimum"/"Mittelwert"/"Median"/"Maximum" (see :meth:`to_points`)
-        :type when:             str, datetime.datetime, pandas.Timestamp
-        :param method:          "rbf", "plane", or None to draw the wells only (default: "rbf")
+        :param when:        Zeitpunkt, z.B. "14.07.2017 10:00" (pro Messstelle gilt die nächstgelegene
+                            Messung), oder "Minimum", "Mittelwert", "Median", "Maximum" für die
+                            Statistik im Handmessungs-Blatt
+        :type when:         str, datetime.datetime, pandas.Timestamp
+        :param source:      "logger" (korrigierte Loggerdaten), "hand" (Handmessungen) oder "auto"
+                            (Logger falls vorhanden, sonst Handmessung) (Standard: "auto")
+        :type source:       str
+        :param tolerance:   maximaler zeitlicher Abstand zur Messung, z.B. "1D" oder "6h";
+                            None = beliebig (Standard: "3D")
+        :type tolerance:    str
+        :param wells:       nur diese Messstellen (Standard: alle)
+        :type wells:        list of str
+        :param method:          "rbf", "plane", oder None für nur die Messstellen (Standard: "rbf")
         :type method:           str
-        :param source:          "auto", "logger" or "hand" (default: "auto")
-        :type source:           str
-        :param tolerance:       maximum time between `when` and the measurement used (default: "3D")
-        :type tolerance:        str
-        :param wells:           subset of wells (default: None, all wells)
-        :type wells:            list of str
-        :param scale:           map scale denominator, print at 100 % (default: 2500)
+        :param scale:           Massstab 1:scale, Ausdruck in 100 % (Standard: 2500)
         :type scale:            int
-        :param pad:             margin around the wells in m, one value or (left, right, bottom, top)
-                                (default: (15, 60, 15, 25), room for the labels)
+        :param pad:             Rand um die Messstellen in m, ein Wert oder (links, rechts, unten, oben)
+                                (Standard: Platz für die Beschriftungen)
         :type pad:              float, tuple of float
-        :param backgrounds:     jaeckpy.Maps.BACKGROUNDS presets ("cadastral", "gw_zh", "gw_zh_isohypsen",
-                                "orthophoto", "lk25") or Background objects; () for none
-                                (default: ("cadastral", "gw_zh"))
-        :type backgrounds:      list of str, jaeckpy.Maps.Background
-        :param interval:        isohypse spacing in m (default: 1.0)
+        :param backgrounds:     Hintergründe, z.B. "cadastral", "gw_zh", "orthophoto"; () für keine
+                                (Standard: ("cadastral", "gw_zh"))
+        :type backgrounds:      list of str
+        :param interval:        Äquidistanz der Isohypsen in m (Standard: 1.0)
         :type interval:         float
-        :param title:           True for an automatic title, False for none, or a text (default: True)
+        :param title:           True = automatischer Titel, False = keiner, oder eigener Text (Standard: True)
         :type title:            bool, str
-        :param save:            file to save to, e.g. "map.pdf" or "map.svg" (default: None)
+        :param save:            Datei zum Speichern, z.B. "karte.pdf" (Standard: None)
         :type save:             str, pathlib.Path
-        :param isohypse_kwargs: keyword arguments for jaeckpy.Maps.MapPlot.plot_isohypses,
-                                e.g. dict(color="r", linestyle="--") (default: None)
+        :param isohypse_kwargs: Darstellung der Isohypsen, z.B. dict(color="r", linestyle="--")
         :type isohypse_kwargs:  dict
-        :param point_kwargs:    keyword arguments for jaeckpy.Maps.MapPlot.plot_points (default: None)
+        :param point_kwargs:    Darstellung der Messstellen
         :type point_kwargs:     dict
-        :param rbf_kwargs:      keyword arguments for scipy.interpolate.RBFInterpolator,
-                                e.g. kernel="linear", smoothing=0.1 (method="rbf" only)
+        :param rbf_kwargs:      weitere Argumente für scipy RBFInterpolator (nur method="rbf")
         :type rbf_kwargs:       Any
 
-        :return:                map (``.fig``, ``.ax``, ``.save()``) and fitted surface
+        :return:                Karte (``.fig``, ``.ax``, ``.save()``) und Fläche
         :rtype:                 tuple of (jaeckpy.Maps.MapPlot, jaeckpy.Maps.Surface)
         """
         from .. import maps as _maps
@@ -635,23 +637,23 @@ class GroundwaterData:
             save: Optional[PathLike] = None,
         ) -> maps.MapPlot:
         """
-        Function to make a true-to-scale site plan of the wells (name and OKR).
+        Zeichnet einen massstäblichen Situationsplan der Messstellen (Name und OKR).
 
-        :param wells:       subset of wells (default: None, all wells)
+        :param wells:       nur diese Messstellen (Standard: alle)
         :type wells:        list of str
-        :param scale:       map scale denominator (default: 2500)
+        :param scale:       Massstab 1:scale (Standard: 2500)
         :type scale:        int
-        :param pad:         margin around the wells in m (default: (15, 60, 15, 25))
+        :param pad:         Rand um die Messstellen in m (Standard: Platz für die Beschriftungen)
         :type pad:          float, tuple of float
-        :param backgrounds: WMS backgrounds (default: ("cadastral",))
-        :type backgrounds:  list of str, jaeckpy.Maps.Background
-        :param save:        file to save to (default: None)
+        :param backgrounds: Hintergründe (Standard: ("cadastral",))
+        :type backgrounds:  list of str
+        :param save:        Datei zum Speichern (Standard: None)
         :type save:         str, pathlib.Path
 
-        :return:            map
+        :return:            Karte
         :rtype:             jaeckpy.Maps.MapPlot
 
-        :raises ValueError: if the hand measurements are not loaded
+        :raises ValueError: wenn die Handmessungen nicht geladen sind
         """
         from .. import maps as _maps
         metadata = self._require_metadata()
@@ -688,7 +690,7 @@ class GroundwaterData:
 
     def summary(self) -> None:
         """
-        Function to print a concise overview of the loaded data.
+        Gibt eine Übersicht der geladenen Daten aus.
         """
         print("=== GroundwaterData summary ===")
 
@@ -715,9 +717,9 @@ class GroundwaterData:
 
     def well_names(self) -> List[str]:
         """
-        Function to get the well names from the hand-measurement metadata.
+        Gibt die Namen der Messstellen zurück.
 
-        :return:    well names (empty if not loaded)
+        :return:    Namen (leer, wenn nichts geladen ist)
         :rtype:     list of str
         """
         if self.metadata is None:
@@ -729,15 +731,15 @@ class GroundwaterData:
             well: str,
         ) -> pd.DataFrame:
         """
-        Function to get the logger table of a well.
+        Gibt die Logger-Zeitreihe zurück.
 
-        :param well:        logger key, e.g. "KB08-02"
+        :param well:        Logger, z.B. "KB08-02"
         :type well:         str
 
-        :return:            logger time series
+        :return:            Zeitreihe
         :rtype:             pandas.DataFrame
 
-        :raises KeyError:   if there is no logger for the well, listing the available keys
+        :raises KeyError:   wenn es den Logger nicht gibt (mit Liste der vorhandenen)
         """
         if well not in self.loggers:
             available = list(self.loggers.keys())
@@ -746,12 +748,12 @@ class GroundwaterData:
 
     def _require_metadata(self) -> Dict[str, WellMetadata]:
         """
-        Function to get the metadata, with a clear error if the hand measurements are not loaded.
+        Gibt die Kopfdaten zurück, mit verständlicher Fehlermeldung, falls nichts geladen ist.
 
-        :return:            metadata per well
+        :return:            Kopfdaten pro Messstelle
         :rtype:             dict
 
-        :raises ValueError: if the hand measurements are not loaded
+        :raises ValueError: wenn die Handmessungen nicht geladen sind
         """
         if self.metadata is None:
             raise ValueError("Hand measurements not loaded. Call load_hand_measurements() first.")

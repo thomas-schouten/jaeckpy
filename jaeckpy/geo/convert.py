@@ -1,6 +1,5 @@
 """
-Coordinate and file-format conversions: LV95 <-> WGS84 (swisstopo approximate formulas),
-LandXML -> KML.
+Koordinaten- und Formatumrechnung: LV95 <-> WGS84 (Näherungsformeln swisstopo), LandXML -> KML.
 """
 
 # Standard libraries
@@ -17,15 +16,14 @@ def lv95_to_wgs84(
         n: float,
     ) -> Tuple[float, float]:
     """
-    Function to convert LV95 coordinates to WGS84 with the swisstopo approximate formulas
-    (accuracy about 1 m).
+    Rechnet LV95 in WGS84 um (Näherungsformeln swisstopo, Genauigkeit ca. 1 m).
 
-    :param e:       easting, e.g. 2695xxx
+    :param e:       Ostwert, z.B. 2695xxx
     :type e:        float
-    :param n:       northing, e.g. 1257xxx
+    :param n:       Nordwert, z.B. 1257xxx
     :type n:        float
 
-    :return:        latitude, longitude in degrees
+    :return:        Breite, Länge in Grad
     :rtype:         tuple of float
     """
     y_ = (e - 2600000) / 1000000
@@ -52,15 +50,14 @@ def wgs84_to_lv95(
         lon: float,
     ) -> Tuple[float, float]:
     """
-    Function to convert WGS84 coordinates to LV95 with the swisstopo approximate formulas
-    (accuracy about 1 m).
+    Rechnet WGS84 in LV95 um (Näherungsformeln swisstopo, Genauigkeit ca. 1 m).
 
-    :param lat:     latitude in degrees
+    :param lat:     Breite in Grad
     :type lat:      float
-    :param lon:     longitude in degrees
+    :param lon:     Länge in Grad
     :type lon:      float
 
-    :return:        easting, northing
+    :return:        Ostwert, Nordwert
     :rtype:         tuple of float
     """
     phi = (lat * 3600 - 169028.66) / 10000
@@ -89,22 +86,22 @@ def landxml_to_kml(
         verbose: bool = True,
     ) -> Path:
     """
-    Function to convert the points (``<P>`` elements, "N E [H]") of a LandXML file in LV95 to a
-    KML line in WGS84, e.g. to view a surveyed track in Google Earth. The file is read
-    incrementally, so large files are fine.
+    Wandelt die Punkte (``<P>``, "N E [H]") einer LandXML-Datei in LV95 in eine KML-Linie in
+    WGS84 um, z.B. um eine vermessene Linie in Google Earth zu prüfen. Grosse Dateien werden
+    schrittweise gelesen.
 
-    :param xml_path:    LandXML file
+    :param xml_path:    LandXML-Datei
     :type xml_path:     str, pathlib.Path
-    :param kml_path:    output KML file
+    :param kml_path:    KML-Datei
     :type kml_path:     str, pathlib.Path
-    :param step:        keep every `step`-th point (default: 10)
+    :param step:        nur jeden `step`-ten Punkt verwenden (Standard: 10)
     :type step:         int
-    :param name:        name of the line in the KML (default: "DTM Track")
+    :param name:        Name der Linie (Standard: "DTM Track")
     :type name:         str
-    :param verbose:     whether to print progress (default: True)
+    :param verbose:     Fortschritt ausgeben (Standard: True)
     :type verbose:      bool
 
-    :return:            path of the KML file
+    :return:            Pfad der KML-Datei
     :rtype:             pathlib.Path
     """
     i = 0

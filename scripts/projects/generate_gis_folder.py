@@ -1,28 +1,9 @@
 # %%
-# Load libraries
-import os
+# Create the standard G_GIS folder (0_Doku, 1_Grundlagen, ..., T_Temp) in a project folder.
+import jaeckpy as jp
 
 # %%
-# Path to folder
 path = r"\\jaeckli.local\dfs\Mitarbeiter\Proj\CH\ZH\_ZH\260036 Revison GK rechtes Zürichseeufer"
-folder = "G_GIS"
-subfolders = ["Doku", "Grundlagen", "Geometrie", "Projekte", "Raster", "Datenabgabe"]
 
-# %%
-# Create main directory
-main_dir = os.path.join(path, folder)
-if not os.path.exists(main_dir):
-    os.mkdir(main_dir)
-
-# Create subdirectories
-for i, subfolder in enumerate(subfolders):
-    sub_dir = os.path.join(path, folder, f"{i}_{subfolder}")
-    if not os.path.exists(sub_dir):
-        os.mkdir(sub_dir)
-
-# Create directory to hold temporary files
-temp_dir = os.path.join(path, folder, "T_Temp")
-if not os.path.exists(temp_dir):
-    os.mkdir(temp_dir)
-
-# %%
+gis_dir = jp.func.make_gis_folder(path)
+print("Created:", gis_dir)

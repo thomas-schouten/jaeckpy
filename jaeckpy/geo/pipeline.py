@@ -1,17 +1,6 @@
 """
-Run control for multi-step raster/vector pipelines (e.g. the Hangmuren delineation).
-
-Everything that is about the run rather than about the terrain:
-
-- step gating: :func:`step_done`, :func:`require_step` decide whether a step recomputes,
-  loads its cached result, or is skipped
-- run manifest: :func:`new_manifest`, :func:`record`, :func:`save_manifest`
-- checkpoints: :func:`save_vector_checkpoint`, :func:`load_vector_checkpoint`
-- QA: :func:`visualize_result`
-
-Nothing here knows about slope, aspect or flow directions, and it does not import
-``terrain``: :func:`save_vector_checkpoint` takes a GridContext only to read a CRS off it,
-and accepts a plain CRS/WKT just as well.
+Steuerung mehrstufiger Raster-/Vektor-Abläufe (z.B. Hangmuren-Abgrenzung): Schritte
+überspringen oder neu rechnen, Protokoll (Manifest), Zwischenstände, Kontrollgrafiken.
 """
 
 # Standard libraries
@@ -53,19 +42,17 @@ def step_done(
         *paths: str,
     ) -> bool:
     """
-    Function to decide whether a step's cached result can be loaded instead of recomputing:
-    True only if the step is enabled, `skip_existing` is on and every checkpoint path exists.
-    A disabled step always returns False, which is what lets the ENABLE_* flags override the
-    checkpoint system: the step then falls through to its own pass-through/compute branch.
+    Entscheidet, ob ein gespeicherter Zwischenstand geladen werden kann statt neu zu rechnen:
+    nur wenn der Schritt aktiv ist, `skip_existing` gilt und alle Dateien existieren.
 
-    :param enabled:         whether the step is enabled
+    :param enabled:         Schritt aktiv
     :type enabled:          bool
-    :param skip_existing:   whether existing checkpoints may be reused
+    :param skip_existing:   vorhandene Zwischenstände verwenden
     :type skip_existing:    bool
-    :param paths:           checkpoint files of the step
+    :param paths:           Dateien des Schritts
     :type paths:            str
 
-    :return:                True if the checkpoint can be loaded
+    :return:                True, wenn geladen werden kann
     :rtype:                 bool
     """
     return enabled and skip_existing and all(os.path.exists(p) for p in paths)
@@ -76,15 +63,14 @@ def require_step(
         step_name: str,
     ) -> None:
     """
-    Function to stop a run early if a step without a sensible pass-through is disabled,
-    instead of continuing with an empty or undefined result.
+    Bricht ab, wenn ein unverzichtbarer Schritt deaktiviert ist.
 
-    :param enabled:         whether the step is enabled
+    :param enabled:         Schritt aktiv
     :type enabled:          bool
-    :param step_name:       step name for the message
+    :param step_name:       Name für die Meldung
     :type step_name:        str
 
-    :raises SystemExit:     if the step is disabled
+    :raises SystemExit:     wenn der Schritt deaktiviert ist
     """
     if not enabled:
         raise SystemExit(
@@ -97,12 +83,12 @@ def require_step(
 # ----------------------------------------------------------------------
 def new_manifest(config: Optional[Mapping[str, Any]] = None) -> Manifest:
     """
-    Function to start a run manifest: ``{"started": ..., "config": {...}, "steps": {...}}``.
+    Beginnt ein Protokoll des Ablaufs: ``{"started": ..., "config": {...}, "steps": {...}}``.
 
-    :param config:      run configuration to store (default: None)
+    :param config:      Einstellungen (Standard: None)
     :type config:       dict
 
-    :return:            manifest
+    :return:            Protokoll
     :rtype:             dict
     """
     return {
@@ -118,13 +104,13 @@ def record(
         **kwargs: Any,
     ) -> None:
     """
-    Function to record what a step produced in the run manifest.
+    Hält im Protokoll fest, was ein Schritt erzeugt hat.
 
-    :param run_manifest:    manifest (see :func:`new_manifest`)
+    :param run_manifest:    Protokoll
     :type run_manifest:     dict
-    :param step_name:       step name
+    :param step_name:       Name des Schritts
     :type step_name:        str
-    :param kwargs:          values to record, e.g. file paths and feature counts
+    :param kwargs:          Werte, z.B. Dateien und Anzahl Objekte
     :type kwargs:           Any
     """
     run_manifest["steps"][step_name] = kwargs
@@ -135,16 +121,14 @@ def save_manifest(
         path: str,
     ) -> str:
     """
-    Function to write the manifest to JSON, adding the finish time. Non-serialisable values
-    (numpy scalars, paths, geometries) are written as strings instead of failing the run at the
-    very last line.
+    Speichert das Protokoll als JSON (mit Endzeit).
 
-    :param run_manifest:    manifest
+    :param run_manifest:    Protokoll
     :type run_manifest:     dict
-    :param path:            output JSON file
+    :param path:            JSON-Datei
     :type path:             str
 
-    :return:                path of the file
+    :return:                Pfad der Datei
     :rtype:                 str
     """
     run_manifest = dict(run_manifest)
@@ -160,8 +144,7 @@ def save_manifest(
 # ----------------------------------------------------------------------
 def _crs_of(ctx_or_crs: Any) -> Tuple[Any, Any]:
     """
-    Function to accept either a GridContext (uses .projection / .srs) or a plain CRS (WKT string,
-    EPSG code, pyproj CRS). Returns (crs, ogr_srs or None).
+    Koordinatensystem aus einem GridContext oder direkt (WKT, EPSG-Code); gibt (crs, ogr_srs oder None).
     """
     projection = getattr(ctx_or_crs, "projection", None)
     if projection is not None:
@@ -171,8 +154,7 @@ def _crs_of(ctx_or_crs: Any) -> Tuple[Any, Any]:
 
 def _layer_name(path: str) -> str:
     """
-    Function to use the file stem as layer name, so empty and non-empty checkpoints end up with
-    the same layer name (geopandas defaults to the stem).
+    Dateiname ohne Endung als Ebenenname.
     """
     return os.path.splitext(os.path.basename(path))[0]
 
@@ -184,19 +166,18 @@ def save_vector_checkpoint(
         attrs_list: Optional[Sequence[Mapping[str, Any]]] = None,
     ) -> str:
     """
-    Function to save geometries (+ optional per-feature attributes) to a single-layer
-    GeoPackage, always overwriting.
+    Speichert Geometrien (mit Attributen) als GeoPackage; überschreibt eine bestehende Datei.
 
-    :param path:            output .gpkg
+    :param path:            .gpkg-Datei
     :type path:             str
-    :param geoms:           geometries
+    :param geoms:           Geometrien
     :type geoms:            list of shapely.geometry.base.BaseGeometry
-    :param ctx:             GridContext, or a CRS (WKT, EPSG code, pyproj CRS) (default: None)
+    :param ctx:             GridContext oder Koordinatensystem (WKT, EPSG-Code) (Standard: None)
     :type ctx:              jaeckpy.geo.raster.GridContext, str, int
-    :param attrs_list:      one attribute dict per geometry (default: None)
+    :param attrs_list:      ein Attribut-dict pro Geometrie (Standard: None)
     :type attrs_list:       list of dict
 
-    :return:                path of the file
+    :return:                Pfad der Datei
     :rtype:                 str
     """
     crs, srs = _crs_of(ctx)
@@ -227,13 +208,13 @@ def save_vector_checkpoint(
 
 def load_vector_checkpoint(path: str) -> Tuple[List[BaseGeometry], List[Dict[str, Any]]]:
     """
-    Function to load geometries and attributes from a GeoPackage checkpoint.
+    Lädt Geometrien und Attribute aus einem gespeicherten GeoPackage.
 
-    :param path:        .gpkg file
+    :param path:        .gpkg-Datei
     :type path:         str
 
-    :return:            geometries and one attribute dict per feature
-    :rtype:             tuple of (list of shapely.geometry.base.BaseGeometry, list of dict)
+    :return:            Geometrien und ein Attribut-dict pro Objekt
+    :rtype:             tuple of (list, list of dict)
     """
     gdf = gpd.read_file(path)
     geoms = list(gdf.geometry)
@@ -251,13 +232,13 @@ def visualize_result(
         title: Optional[str] = None,
     ) -> None:
     """
-    Function to plot a raster with one or more vector layers on top (outlines), for quick QA.
+    Zeichnet ein Raster mit Vektorebenen (Umrisse) darüber, zur schnellen Kontrolle.
 
-    :param raster_path:     raster
+    :param raster_path:     Raster
     :type raster_path:      str
-    :param vector_path:     vector file(s); missing files are skipped
+    :param vector_path:     Vektordatei(en); fehlende werden übersprungen
     :type vector_path:      str, list of str
-    :param title:           plot title (default: None)
+    :param title:           Titel (Standard: None)
     :type title:            str
     """
     ds = gdal.Open(raster_path)

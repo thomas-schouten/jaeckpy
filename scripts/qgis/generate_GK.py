@@ -1,12 +1,13 @@
 # Load packages
 import sys
 import importlib
-sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy\jaeckpy_qgis")
-import functions
-importlib.reload(functions)   # ← IMPORTANT
+sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy")   # repo root (contains the jaeckpy package)
+import jaeckpy
+jaeckpy.reload()                 # ← IMPORTANT: picks up changes to jaeckpy without restarting QGIS
+from jaeckpy import QGis as functions
 """
 Skript zum Darstellen von den Kartenblätter von den Gefahrenkarten der unterschiedliche Prozesse
-Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'functions.py' abgelagt sind:
+Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'functions.py' abgelegt sind (jetzt in jaeckpy.QGis):
 - 'generate_maps.py' zum Generieren von die Kartenblätter
 """
 # --- Config ------------------------------------------------

@@ -1,4 +1,4 @@
-﻿"""
+"""
 gen_sondierungen.py
 ===================
 Generates filled Sondierungsprotokoll Word documents from:
@@ -40,6 +40,8 @@ import sys
 from pathlib import Path
 
 from openpyxl import load_workbook
+
+from .docx_io import pack_docx, unpack_docx
 
 # ---------------------------------------------------------------------------
 # 0. Constants – GPS column indices (0-based)
@@ -520,17 +522,8 @@ def generate(
     # Unpack the Vorlage to a temp dir
     tmp_dir = Path(tempfile.mkdtemp())
     vorlage_src = Path(vorlage_path)
-    # Use the skills unpack script if available, otherwise manual unzip
-    skills_unpack = Path("/mnt/skills/public/docx/scripts/office/unpack.py")
-    skills_pack   = Path("/mnt/skills/public/docx/scripts/office/pack.py")
-
-    import subprocess
     unpack_dir = tmp_dir / "unpacked"
-    subprocess.run(
-        [sys.executable, str(skills_unpack), str(vorlage_src), str(unpack_dir)],
-        check=True,
-        capture_output=True,
-    )
+    unpack_docx(vorlage_src, unpack_dir)
 
     doc_xml_path = unpack_dir / "word" / "document.xml"
     tree = ET.parse(str(doc_xml_path))
@@ -639,14 +632,7 @@ def generate(
 
     # Pack back to docx
     out_path = Path(output_path)
-    subprocess.run(
-        [sys.executable, str(skills_pack),
-         str(unpack_dir), str(out_path),
-         "--original", str(vorlage_src),
-         "--validate", "false"],
-        check=True,
-        capture_output=True,
-    )
+    pack_docx(unpack_dir, out_path)
 
     # Cleanup
     shutil.rmtree(tmp_dir, ignore_errors=True)

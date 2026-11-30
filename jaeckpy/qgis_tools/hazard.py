@@ -1,11 +1,16 @@
 """
-Hazard mapping in QGIS: Karte der Phänomene (KdP), Intensitätskarten (IK) and Gefahrenkarte (GK).
+Gefahrenkartierung in QGIS: Karte der Phänomene (KdP), Intensitätskarten (IK) und Gefahrenkarte (GK).
 
-These functions run inside QGIS (Python console or a script run from QGIS).
+Diese Funktionen laufen in QGIS (Python-Konsole oder ein aus QGIS gestartetes Skript).
 """
+
+from __future__ import annotations
 
 # Standard libraries
 from datetime import date
+
+# Standard libraries (typing)
+from typing import List, Optional, Sequence, Tuple
 
 # QGIS libraries (only available inside QGIS / its Python environment)
 from qgis.core import (
@@ -25,7 +30,28 @@ import processing
 from .layers import get_target_layer, read_int, build_clean_feature
 
 
-def compute_diagonalfeld(ik30, ik100, ik300, kategorie):
+def compute_diagonalfeld(
+        ik30: Optional[int],
+        ik100: Optional[int],
+        ik300: Optional[int],
+        kategorie: str,
+    ) -> Optional[str]:
+    """
+    Prüft, ob ein Objekt ins obere Diagonalfeld der Gefahrenmatrix fällt: bei Hm/St/Rs,
+    wenn IK30 = 2, IK100 = 1 oder IK300 = 2.
+
+    :param ik30:        Intensität 30-jährliches Ereignis (1-3)
+    :type ik30:         int
+    :param ik100:       Intensität 100-jährliches Ereignis (1-3)
+    :type ik100:        int
+    :param ik300:       Intensität 300-jährliches Ereignis (1-3)
+    :type ik300:        int
+    :param kategorie:   Prozess: "Hm", "St", "Rs", ...
+    :type kategorie:    str
+
+    :return:            "oberes Diagonalfeld" oder None
+    :rtype:             str
+    """
     DIAGONALFELD_KATEGORIES = ["Hm", "St", "Rs"]
 
     if kategorie in DIAGONALFELD_KATEGORIES:
@@ -34,11 +60,35 @@ def compute_diagonalfeld(ik30, ik100, ik300, kategorie):
     return None
 
 
-def compute_matrix_number(kategorie, ik30=None, ik100=None, ik300=None, base_rp=None, kriterien=None):
+def compute_matrix_number(
+        kategorie: str,
+        ik30: Optional[int] = None,
+        ik100: Optional[int] = None,
+        ik300: Optional[int] = None,
+        base_rp: Optional[int] = None,
+        kriterien: Optional[str] = None,
+    ) -> Optional[int]:
     """
-    Returns the final hazard matrix number for one source feature.
-    Recurrence processes (Hm/St/Rs): worst case across IK30/IK100/IK300 (IK1000 ignored).
-    Rp: base intensity (1/2/3) shifted by reactivation modifier (Kriterien code).
+    Berechnet die Matrixnummer (Gefahrenstufe) eines Objekts.
+
+    - Wiederkehrende Prozesse (Hm/St/Rs): ungünstigster Fall aus IK30/IK100/IK300 (IK1000 zählt nicht).
+    - Rp: Grundintensität (1/2/3), verschoben um den Reaktivierungs-Zuschlag (Kriterien-Code).
+
+    :param kategorie:   Prozess: "Hm", "St", "Rs" oder "Rp"
+    :type kategorie:    str
+    :param ik30:        Intensität 30-jährlich (Standard: None)
+    :type ik30:         int
+    :param ik100:       Intensität 100-jährlich (Standard: None)
+    :type ik100:        int
+    :param ik300:       Intensität 300-jährlich (Standard: None)
+    :type ik300:        int
+    :param base_rp:     Grundintensität bei Rp (Standard: None)
+    :type base_rp:      int
+    :param kriterien:   Reaktivierungs-Kriterium bei Rp (Standard: None)
+    :type kriterien:    str
+
+    :return:            Matrixnummer (1-9 bei Hm/St/Rs, 1-3 bei Rp) oder None
+    :rtype:             int
     """
     if kategorie == "Rp":
         if base_rp is None:
@@ -59,12 +109,16 @@ def compute_matrix_number(kategorie, ik30=None, ik100=None, ik300=None, base_rp=
     return max(candidates) if candidates else None
 
 
-def resolve_overlaps(features):
+def resolve_overlaps(features: Sequence[Tuple[QgsGeometry, int]]) -> List[Tuple[QgsGeometry, int]]:
     """
-    features: list of (QgsGeometry, matrix_number) for ONE process.
-    Where two input polygons overlap, the higher matrix_number wins the overlap area;
-    the lower one keeps only whatever isn't covered by a higher-numbered polygon.
-    Returns a flat list of (geometry, matrix_number) with no overlaps remaining.
+    Entfernt Überlappungen zwischen den Polygonen eines Prozesses: im Überlappungsbereich gilt
+    die höhere Matrixnummer.
+
+    :param features:    Paare (Geometrie, Matrixnummer) eines Prozesses
+    :type features:     list of tuple
+
+    :return:            Paare (Geometrie, Matrixnummer) ohne Überlappungen
+    :rtype:             list of tuple
     """
     sorted_feats = sorted(features, key=lambda x: x[1], reverse=True)
 
@@ -81,14 +135,25 @@ def resolve_overlaps(features):
 
 
 def generate_kdp_points_polylines(
-        SOURCE_LAYER_NAME,
-        TARGET_LAYER_NAME,
-        TARGET_LAYER_GROUP=None,
-        DEBUG=False
-    ):
+        SOURCE_LAYER_NAME: str,
+        TARGET_LAYER_NAME: str,
+        TARGET_LAYER_GROUP: Optional[str] = None,
+        DEBUG: bool = False,
+    ) -> None:
     """
-    Copies all features from the source layer, excludes any outside
-    Syn_Perimeter, and writes them to the target layer.
+    Kopiert die Punkte oder Linien der KdP-Quellebene in die Zielebene, ohne Objekte ausserhalb
+    der Ebene "Syn_Perimeter". Die Zielebene wird überschrieben.
+
+    :param SOURCE_LAYER_NAME:   Quellebene (Feldaufnahmen)
+    :type SOURCE_LAYER_NAME:    str
+    :param TARGET_LAYER_NAME:   Zielebene, z.B. "KdP_Point" oder "KdP_Line"
+    :type TARGET_LAYER_NAME:    str
+    :param TARGET_LAYER_GROUP:  Gruppe mit der Zielebene (Standard: ganzes Projekt durchsuchen)
+    :type TARGET_LAYER_GROUP:   str
+    :param DEBUG:               Kontrollausgaben (Standard: False)
+    :type DEBUG:                bool
+
+    :raises Exception:          wenn eine Ebene oder Gruppe fehlt
     """
 
     # --- Get source layer ---
@@ -159,23 +224,45 @@ def generate_kdp_points_polylines(
 
 
 def generate_kdp_polygons(
-        SOURCE_LAYER_NAME,
-        TARGET_LAYER_NAME,
-        KATEGORIE_COL,
-        COLOUR_COL,
-        TARGET_LAYER_GROUP=None,
-        SMOOTH=True,
-        SMOOTH_ITERATIONS=1,
-        SMOOTH_OFFSET=0.2,
-        SMOOTH_MAX_ANGLE=180,
-        DEBUG=False
-    ):
+        SOURCE_LAYER_NAME: str,
+        TARGET_LAYER_NAME: str,
+        KATEGORIE_COL: str,
+        COLOUR_COL: str,
+        TARGET_LAYER_GROUP: Optional[str] = None,
+        SMOOTH: bool = True,
+        SMOOTH_ITERATIONS: int = 1,
+        SMOOTH_OFFSET: float = 0.2,
+        SMOOTH_MAX_ANGLE: float = 180,
+        DEBUG: bool = False,
+    ) -> None:
     """
-    Extracts features from the source layer where:
-      - KATEGORIE_COL is 'pRu' or 'sRu'
-      - COLOUR_COL is 'yellow' or 'brown'
-    Merges adjacent/overlapping polygons per colour group,
-    then writes the result to the target layer (only the COLOUR_COL field is kept).
+    Erstellt die KdP-Flächen: Objekte mit Kategorie "pRu" oder "sRu" und Farbe "yellow" oder
+    "brown" werden pro Farbe vereinigt, optional geglättet, auf den Perimeter zugeschnitten und
+    in die Zielebene geschrieben (nur das Farbfeld bleibt).
+
+    :param SOURCE_LAYER_NAME:   Quellebene (Feldaufnahmen)
+    :type SOURCE_LAYER_NAME:    str
+    :param TARGET_LAYER_NAME:   Zielebene, z.B. "KdP_Polygon"
+    :type TARGET_LAYER_NAME:    str
+    :param KATEGORIE_COL:       Attribut mit der Kategorie
+    :type KATEGORIE_COL:        str
+    :param COLOUR_COL:          Attribut mit der KdP-Farbe
+    :type COLOUR_COL:           str
+    :param TARGET_LAYER_GROUP:  Gruppe mit der Zielebene (Standard: None)
+    :type TARGET_LAYER_GROUP:   str
+
+    :param SMOOTH:              Polygone glätten (native:smoothgeometry) (Standard: True)
+    :type SMOOTH:               bool
+    :param SMOOTH_ITERATIONS:   Anzahl Glättungsschritte (Standard: 1)
+    :type SMOOTH_ITERATIONS:    int
+    :param SMOOTH_OFFSET:       Stärke der Glättung 0-0.5 (Standard: 0.2)
+    :type SMOOTH_OFFSET:        float
+    :param SMOOTH_MAX_ANGLE:    nur Ecken schärfer als dieser Winkel glätten (Standard: 180)
+    :type SMOOTH_MAX_ANGLE:     float
+    :param DEBUG:               Kontrollausgaben (Standard: False)
+    :type DEBUG:                bool
+
+    :raises Exception:          wenn eine Ebene oder Gruppe fehlt
     """
     # --- Get source layer ---
     source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
@@ -350,18 +437,50 @@ def generate_kdp_polygons(
 
 
 def generate_ik_polygons(
-        SOURCE_LAYER_NAME,
-        KATEGORIE_COL,
-        PROCESSES=None,
-        TARGET_LAYER_GROUP=None,
-        RECURRENCES=[30, 100, 300, 1000],
-        PQ_ID_COL="pq_id",
-        SMOOTH=True,
-        SMOOTH_ITERATIONS=1,
-        SMOOTH_OFFSET=0.2,
-        SMOOTH_MAX_ANGLE=180,
-        DEBUG=False
-    ):
+        SOURCE_LAYER_NAME: str,
+        KATEGORIE_COL: str,
+        PROCESSES: Optional[Sequence[str]] = None,
+        TARGET_LAYER_GROUP: Optional[str] = None,
+        RECURRENCES: Sequence[int] = (30, 100, 300, 1000),
+        PQ_ID_COL: str = "pq_id",
+        SMOOTH: bool = True,
+        SMOOTH_ITERATIONS: int = 1,
+        SMOOTH_OFFSET: float = 0.2,
+        SMOOTH_MAX_ANGLE: float = 180,
+        DEBUG: bool = False,
+    ) -> None:
+    """
+    Erstellt die Intensitätskarten aus den Feldaufnahmen. Für Hm, St und Rs eine Ebene pro
+    Wiederkehrperiode ("<Prozess>_ik<Jahre>", Attribut int_<Jahre>), für Rp und nnG eine Ebene
+    pro Prozess. Objekte mit gleichen Attributen werden vereinigt, optional geglättet und auf
+    den Perimeter zugeschnitten.
+
+    :param SOURCE_LAYER_NAME:   Quellebene mit den Spalten IK30, IK100, IK300, IK1000
+    :type SOURCE_LAYER_NAME:    str
+    :param KATEGORIE_COL:       Attribut mit dem Prozess ("Hm", "St", "Rs", "Rp", "nnG")
+    :type KATEGORIE_COL:        str
+    :param PROCESSES:           nur diese Prozesse (Standard: alle)
+    :type PROCESSES:            list of str
+    :param TARGET_LAYER_GROUP:  Gruppe für die Zielebenen (Standard: None)
+    :type TARGET_LAYER_GROUP:   str
+    :param RECURRENCES:         Wiederkehrperioden (Standard: (30, 100, 300, 1000))
+    :type RECURRENCES:          list of int
+    :param PQ_ID_COL:           Attribut mit der Prozessquellen-ID (Standard: "pq_id")
+    :type PQ_ID_COL:            str
+
+    :param SMOOTH:              Polygone glätten (native:smoothgeometry) (Standard: True)
+    :type SMOOTH:               bool
+    :param SMOOTH_ITERATIONS:   Anzahl Glättungsschritte (Standard: 1)
+    :type SMOOTH_ITERATIONS:    int
+    :param SMOOTH_OFFSET:       Stärke der Glättung 0-0.5 (Standard: 0.2)
+    :type SMOOTH_OFFSET:        float
+    :param SMOOTH_MAX_ANGLE:    nur Ecken schärfer als dieser Winkel glätten (Standard: 180)
+    :type SMOOTH_MAX_ANGLE:     float
+    :param DEBUG:               Kontrollausgaben (Standard: False)
+    :type DEBUG:                bool
+
+    :raises Exception:          wenn die Quellebene oder Gruppe fehlt
+    """
     today = date.today().isoformat()
 
     source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)
@@ -551,18 +670,50 @@ def generate_ik_polygons(
 
 
 def generate_gefahrenkarte(
-        SOURCE_LAYER_NAME,
-        KATEGORIE_COL,
-        PROCESSES=None,
-        TARGET_LAYER_GROUP="GK",
-        PQ_ID_COL="pq_id",
-        MATRIX_FIELD="matrix_nr",
-        SMOOTH=True,
-        SMOOTH_ITERATIONS=1,
-        SMOOTH_OFFSET=0.2,
-        SMOOTH_MAX_ANGLE=180,
-        DEBUG=False
-    ):
+        SOURCE_LAYER_NAME: str,
+        KATEGORIE_COL: str,
+        PROCESSES: Optional[Sequence[str]] = None,
+        TARGET_LAYER_GROUP: str = "GK",
+        PQ_ID_COL: str = "pq_id",
+        MATRIX_FIELD: str = "matrix_nr",
+        SMOOTH: bool = True,
+        SMOOTH_ITERATIONS: int = 1,
+        SMOOTH_OFFSET: float = 0.2,
+        SMOOTH_MAX_ANGLE: float = 180,
+        DEBUG: bool = False,
+    ) -> None:
+    """
+    Erstellt die Gefahrenkarte: Matrixnummer pro Objekt (:func:`compute_matrix_number`),
+    Überlappungen auflösen (höhere Nummer gewinnt, :func:`resolve_overlaps`), vereinigen,
+    optional glätten, auf den Perimeter zuschneiden und eine Ebene pro Prozess
+    ("<Prozess>_gk") in die Zielgruppe schreiben (wird bei Bedarf erstellt).
+
+    :param SOURCE_LAYER_NAME:   Quellebene (Feldaufnahmen)
+    :type SOURCE_LAYER_NAME:    str
+    :param KATEGORIE_COL:       Attribut mit dem Prozess
+    :type KATEGORIE_COL:        str
+    :param PROCESSES:           nur diese Prozesse (Standard: alle)
+    :type PROCESSES:            list of str
+    :param TARGET_LAYER_GROUP:  Gruppe für die Zielebenen (Standard: "GK")
+    :type TARGET_LAYER_GROUP:   str
+    :param PQ_ID_COL:           Attribut mit der Prozessquellen-ID (Standard: "pq_id")
+    :type PQ_ID_COL:            str
+    :param MATRIX_FIELD:        Attribut für die Matrixnummer (Standard: "matrix_nr")
+    :type MATRIX_FIELD:         str
+
+    :param SMOOTH:              Polygone glätten (native:smoothgeometry) (Standard: True)
+    :type SMOOTH:               bool
+    :param SMOOTH_ITERATIONS:   Anzahl Glättungsschritte (Standard: 1)
+    :type SMOOTH_ITERATIONS:    int
+    :param SMOOTH_OFFSET:       Stärke der Glättung 0-0.5 (Standard: 0.2)
+    :type SMOOTH_OFFSET:        float
+    :param SMOOTH_MAX_ANGLE:    nur Ecken schärfer als dieser Winkel glätten (Standard: 180)
+    :type SMOOTH_MAX_ANGLE:     float
+    :param DEBUG:               Kontrollausgaben (Standard: False)
+    :type DEBUG:                bool
+
+    :raises Exception:          wenn die Quellebene fehlt
+    """
     today = date.today().isoformat()
 
     source_layers = QgsProject.instance().mapLayersByName(SOURCE_LAYER_NAME)

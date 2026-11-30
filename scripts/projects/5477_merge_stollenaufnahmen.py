@@ -1,5 +1,5 @@
 # %%
-from combine_pdf import merge_pdfs_from_folder
+from jaeckpy.pdf import merge_pdfs_from_folder
 
 path = r"\\jaeckli.local\dfsib\jaeckli$\Mitarbeiter\Proj\CH\SZ\Einsiedeln\250882 Stauanlage Sihlsee, Dotieranlage\3 Untersuchungen\Stollenaufnahmen"
 

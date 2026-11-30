@@ -13,8 +13,21 @@ Usage:
         --output    output.docx \
         [--untergrund-vorlage path/to/Untergrund_vorlage.docx]
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, difflib
+# Standard libraries
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+# Third-party libraries
 import pdfplumber
+
+# Local libraries
+from .docx_io import pack_docx, unpack_docx
 
 # ─── PDF PARSING ──────────────────────────────────────────────────────────────
 
@@ -113,7 +126,7 @@ def parse_pdf(path: str) -> dict:
 
     # ── N10 (Schlagzahl) profile, for Lagerungsdichte estimation ─────────────
     try:
-        from baugrund.pdf_n10_extraction import extract_n10_profile
+        from .pdf_n10_extraction import extract_n10_profile
         with pdfplumber.open(path) as pdf:
             bh['n10_profile'] = extract_n10_profile(pdf.pages[0])
     except Exception:
@@ -914,12 +927,7 @@ def build_document(template_docx, data, output_path, layers, tabelle2_xml=None):
     tmpdir = tempfile.mkdtemp()
     try:
         unpack_dir = os.path.join(tmpdir, 'unpacked')
-        r = subprocess.run(
-            [sys.executable, '/home/claude/scripts/office/unpack.py',
-             template_docx, unpack_dir],
-            capture_output=True, text=True)
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr)
+        unpack_docx(template_docx, unpack_dir)
 
         doc_xml_path = os.path.join(unpack_dir, 'word', 'document.xml')
         with open(doc_xml_path) as f:
@@ -971,13 +979,7 @@ def build_document(template_docx, data, output_path, layers, tabelle2_xml=None):
                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
                         '</Relationships>\n')
 
-        r = subprocess.run(
-            [sys.executable, '/home/claude/scripts/office/pack.py',
-             unpack_dir, output_path, '--original', template_docx],
-            capture_output=True, text=True)
-        print(r.stdout.strip())
-        if r.returncode != 0:
-            raise RuntimeError(f'pack.py failed:\n{r.stdout}\n{r.stderr}')
+        pack_docx(unpack_dir, output_path)
     finally:
         shutil.rmtree(tmpdir)
 
@@ -1020,7 +1022,7 @@ def aggregate_layers_by_category(data: dict) -> dict:
     one entry per (borehole, occurrence) of that label, so step 3 can
     decide how to group them into one or more rows.
     """
-    from baugrund.pdf_n10_extraction import layer_mean_n10
+    from .pdf_n10_extraction import layer_mean_n10
 
     pooled = {}
     for bh in data['per_borehole']:
@@ -1105,8 +1107,8 @@ def build_baugrundwerte_table(data: dict):
     synthesise one Baugrundwerte row per group.
     """
     try:
-        from baugrund.baugrundwerte import estimate_baugrundwerte
-        from baugrund.build_tabelle2 import build_tabelle2
+        from .baugrundwerte import estimate_baugrundwerte
+        from .build_tabelle2 import build_tabelle2
     except ImportError:
         print('NOTE: baugrund/ module not found — skipping Tabelle 2 (Baugrundwerte).')
         return None

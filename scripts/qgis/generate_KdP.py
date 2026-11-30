@@ -1,15 +1,16 @@
 # Load packages
 import sys
 import importlib
-sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy\jaeckpy_qgis")
+sys.path.append(r"O:\Mitarbeiter\Austausch\Schouten_Thomas\JaeckPy")   # repo root (contains the jaeckpy package)
 
-import functions
-importlib.reload(functions)   # ← IMPORTANT
+import jaeckpy
+jaeckpy.reload()                 # ← IMPORTANT: picks up changes to jaeckpy without restarting QGIS
+from jaeckpy import QGis as functions
 
 """
 Skript zum Darstellen von den Kartenblätter von der Karte der Phänomene
 
-Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'functions.py' abgelagt sind:
+Dieses Skript kombiniert die folgende Skripten, die allen als Funktion in 'functions.py' abgelegt sind (jetzt in jaeckpy.QGis):
 - 'build_KdP.py' zur Selektion von die 
 - 'load_symbols_from_svg.py' zum Hochladen von Symbole
 - 'generate_maps.py' zum Generieren von die Kartenblätter

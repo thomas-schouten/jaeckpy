@@ -1,13 +1,13 @@
 """
-Geo: raster and vector processing with GDAL/shapely, terrain analysis (slope, aspect,
-downslope walks), pipeline run control, coordinate conversions.
+Geo: Raster- und Vektorverarbeitung mit GDAL/shapely, Geländeanalyse (Hangneigung,
+Exposition, Fliesswege hangabwärts), Steuerung mehrstufiger Abläufe, Koordinatenumrechnung.
 
-Submodules (imported on first use, so e.g. ``convert`` works without GDAL):
+Untermodule (werden erst bei Gebrauch geladen, ``convert`` funktioniert also auch ohne GDAL):
 
-- ``geometry``: polygon primitives, gap closing, simplification (shapely)
-- ``raster``: grid context, warping, masks, raster <-> vector (GDAL)
-- ``terrain``: slope/aspect, downslope walks, bridging steep areas (GDAL)
-- ``pipeline``: step gating, run manifest, checkpoints, QA plots
+- ``geometry``: Polygone bereinigen, Lücken schliessen, vereinfachen (shapely)
+- ``raster``: Rasterraster, Umrechnen, Masken, Raster <-> Vektor (GDAL)
+- ``terrain``: Neigung/Exposition, Wege hangabwärts, Überbrücken steiler Flächen (GDAL)
+- ``pipeline``: Schritte steuern, Protokoll, Zwischenstände, Kontrollgrafiken
 - ``convert``: LV95 <-> WGS84, LandXML -> KML
 """
 from .._lazy import lazy_dir, lazy_getattr

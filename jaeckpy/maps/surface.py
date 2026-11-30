@@ -1,3 +1,7 @@
+"""
+Flächen z(x, y) durch Messpunkte: Ausgleichsebene oder Spline (RBF), Kreuzvalidierung.
+"""
+
 # Standard libraries
 import warnings
 from typing import Any, Callable, Dict, Literal, Optional, Tuple, Union
@@ -17,21 +21,20 @@ Method = Literal["plane", "rbf"]
 
 class Surface:
     """
-    Class that contains a surface z(x, y) fitted through measured points,
-    e.g. a groundwater table or the top of a layer.
+    Fläche z(x, y) durch Messpunkte, z.B. ein Grundwasserspiegel oder eine Schichtgrenze.
 
-    A `Surface` is normally created with :func:`fit_surface`. It is called like a
-    function: ``surface(x, y)`` returns z for scalars or arrays of any shape.
+    Wird normalerweise mit :func:`fit_surface` erstellt und wie eine Funktion aufgerufen:
+    ``surface(x, y)`` gibt die Kote, für einzelne Werte oder ganze Arrays.
 
-    :param method:      fitting method, "plane" or "rbf"
+    :param method:      Methode, "plane" oder "rbf"
     :type method:       str
-    :param points:      points table the surface was fitted to (columns x, y, z, ...)
+    :param points:      verwendete Punkttabelle
     :type points:       pandas.DataFrame
-    :param predict:     function (x, y) -> z
+    :param predict:     Funktion (x, y) -> z
     :type predict:      Callable
-    :param coef:        coefficients (a, b, c) of z = a*x + b*y + c, for a plane (default: None)
+    :param coef:        (a, b, c) von z = a·x + b·y + c, nur bei der Ebene (Standard: None)
     :type coef:         tuple of float
-    :param options:     fitting options, e.g. the RBFInterpolator arguments (default: None)
+    :param options:     verwendete Optionen, z.B. RBF-Argumente (Standard: None)
     :type options:      dict
     """
     def __init__(
@@ -54,14 +57,14 @@ class Surface:
             y: ArrayLike,
         ) -> _numpy.ndarray:
         """
-        Evaluate the surface.
+        Berechnet die Kote.
 
-        :param x:       easting(s)
+        :param x:       Ostwert(e)
         :type x:        float, numpy.ndarray
-        :param y:       northing(s)
+        :param y:       Nordwert(e)
         :type y:        float, numpy.ndarray
 
-        :return:        z at (x, y), same shape as the broadcast inputs
+        :return:        Kote(n) in m ü.M.
         :rtype:         numpy.ndarray
         """
         return self._predict(_numpy.asarray(x, dtype=float), _numpy.asarray(y, dtype=float))
@@ -75,7 +78,7 @@ class Surface:
     @property
     def residuals(self) -> _numpy.ndarray:
         """
-        Measured minus fitted z at the input points (all zero for an exact fit).
+        Gemessene minus berechnete Kote an den Messpunkten (bei einem exakten Spline überall 0).
 
         :rtype:         numpy.ndarray
         """
@@ -88,13 +91,13 @@ class Surface:
             h: float = 0.5,
         ) -> Tuple[_numpy.ndarray, _numpy.ndarray]:
         """
-        Function to calculate the gradient dz/dx, dz/dy by central differences.
+        Berechnet das Gefälle dz/dx, dz/dy (zentrale Differenzen).
 
-        :param x:       easting(s)
+        :param x:       Ostwert(e)
         :type x:        float, numpy.ndarray
-        :param y:       northing(s)
+        :param y:       Nordwert(e)
         :type y:        float, numpy.ndarray
-        :param h:       step in m (default: 0.5)
+        :param h:       Schrittweite in m (Standard: 0.5)
         :type h:        float
 
         :return:        dz/dx, dz/dy
@@ -113,17 +116,17 @@ class Surface:
             z_is_depth: bool = False,
         ) -> Tuple[_numpy.ndarray, _numpy.ndarray]:
         """
-        Function to calculate the dip angle and dip direction, i.e. the direction in which
-        the surface goes down. For a groundwater table this is the flow direction.
+        Berechnet Fallwinkel und Fallrichtung, d.h. die Richtung, in der die Fläche abfällt.
+        Bei einem Grundwasserspiegel ist das die Fliessrichtung.
 
-        :param x:           easting(s) (default: None, centroid of the points)
+        :param x:           Ostwert(e) (Standard: Schwerpunkt der Messpunkte)
         :type x:            float, numpy.ndarray
-        :param y:           northing(s) (default: None, centroid of the points)
+        :param y:           Nordwert(e) (Standard: Schwerpunkt der Messpunkte)
         :type y:            float, numpy.ndarray
-        :param z_is_depth:  whether z is a depth (positive downward) instead of an elevation (default: False)
+        :param z_is_depth:  z ist eine Tiefe (positiv nach unten) statt einer Kote (Standard: False)
         :type z_is_depth:   bool
 
-        :return:            dip angle [deg], dip direction [deg clockwise from grid north]
+        :return:            Fallwinkel [°], Fallrichtung [° ab Gitternord, im Uhrzeigersinn]
         :rtype:             tuple of numpy.ndarray
         """
         if x is None or y is None:
@@ -140,9 +143,9 @@ class Surface:
 
     def summary(self) -> str:
         """
-        Function to describe the fit: residuals, plane equation, dip.
+        Beschreibt die Fläche: Residuen, Gleichung der Ebene, Fallen.
 
-        :return:        multi-line description
+        :return:        mehrzeiliger Text
         :rtype:         str
         """
         residuals = self.residuals
@@ -168,30 +171,30 @@ def fit_surface(
         **rbf_kwargs: Any,
     ) -> Surface:
     """
-    Function to fit a surface z(x, y) through measured points.
+    Interpoliert eine Fläche z(x, y) durch Messpunkte.
 
-    - ``method="plane"``: least-squares plane z = a*x + b*y + c.
-    - ``method="rbf"``: ``scipy.interpolate.RBFInterpolator``; all keyword arguments are passed
-      through, e.g. ``kernel`` ("thin_plate_spline" (default), "linear", "cubic", "quintic",
-      "gaussian", ...), ``degree`` (default 1: includes a plane trend), ``smoothing`` (default 0:
-      exact fit; > 0 lets the surface miss the points) and ``epsilon`` (needed for e.g. "gaussian").
+    - ``method="plane"``: Ausgleichsebene z = a·x + b·y + c (kleinste Quadrate).
+    - ``method="rbf"``: ``scipy.interpolate.RBFInterpolator``; alle weiteren Argumente werden
+      weitergegeben, z.B. ``kernel`` ("thin_plate_spline" (Standard), "linear", "cubic", ...),
+      ``degree`` (Standard 1: enthält einen Ebenen-Trend), ``smoothing`` (Standard 0: exakt
+      durch die Punkte; > 0: darf die Punkte verfehlen) und ``epsilon`` (z.B. für "gaussian").
 
-    Coordinates are centred on the mean before fitting, which keeps the fit numerically
-    stable with large Swiss coordinates.
+    Die Koordinaten werden intern auf den Schwerpunkt verschoben; das hält die Rechnung mit
+    grossen LV95-Koordinaten stabil.
 
-    :param points:      points table (output of :func:`prepare_points`); a raw table is
-                        passed through :func:`prepare_points` first
+    :param points:      Punkttabelle (aus :func:`prepare_points`); eine andere Tabelle wird
+                        zuerst mit :func:`prepare_points` umgewandelt
     :type points:       pandas.DataFrame
-    :param method:      "plane" or "rbf" (default: "plane")
+    :param method:      "plane" oder "rbf" (Standard: "plane")
     :type method:       str
-    :param rbf_kwargs:  keyword arguments for scipy.interpolate.RBFInterpolator (method="rbf" only)
+    :param rbf_kwargs:  Argumente für scipy RBFInterpolator (nur "rbf")
     :type rbf_kwargs:   Any
 
-    :return:            fitted surface
+    :return:            Fläche
     :rtype:             Surface
 
-    :raises ValueError: for an unknown method
-    :raises TypeError:  if keyword arguments are given with method="plane"
+    :raises ValueError: bei unbekannter Methode
+    :raises TypeError:  bei zusätzlichen Argumenten mit method="plane"
     """
     if not {"x", "y", "z"} <= set(points.columns):
         points = prepare_points(points)
@@ -234,20 +237,21 @@ def cross_validate(
         **rbf_kwargs: Any,
     ) -> _pandas.DataFrame:
     """
-    Function to run a leave-one-out test: fit without each point in turn and predict it.
-    The errors show how well a method predicts between points, which is the honest way to
-    compare a plane with a spline when there are only a few points.
+    Kreuzvalidierung (leave-one-out): jeder Punkt wird weggelassen, die Fläche ohne ihn
+    berechnet und an seiner Stelle vorhergesagt. Der Fehler zeigt, wie gut eine Methode
+    zwischen den Punkten schätzt, und ist bei wenigen Punkten der ehrliche Vergleich
+    zwischen Ebene und Spline.
 
-    :param points:      points table (output of :func:`prepare_points`)
+    :param points:      Punkttabelle
     :type points:       pandas.DataFrame
-    :param method:      "plane" or "rbf" (default: "plane")
+    :param method:      "plane" oder "rbf" (Standard: "plane")
     :type method:       str
-    :param verbose:     whether to print the RMS error (default: True)
+    :param verbose:     RMS-Fehler ausgeben (Standard: True)
     :type verbose:      bool
-    :param rbf_kwargs:  keyword arguments for scipy.interpolate.RBFInterpolator (method="rbf" only)
+    :param rbf_kwargs:  Argumente für scipy RBFInterpolator (nur "rbf")
     :type rbf_kwargs:   Any
 
-    :return:            table with label, z, predicted and error (predicted - z) per point
+    :return:            Tabelle mit label, z, predicted und error (predicted - z) pro Punkt
     :rtype:             pandas.DataFrame
     """
     if not {"x", "y", "z"} <= set(points.columns):

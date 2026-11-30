@@ -1,3 +1,7 @@
+"""
+Messpunkte laden und in eine einheitliche Punkttabelle (x, y, z, label, date) umwandeln.
+"""
+
 # Standard libraries
 import datetime
 import re
@@ -47,42 +51,42 @@ def prepare_points(
         verbose: bool = True,
     ) -> _pandas.DataFrame:
     """
-    Function to turn any table of measured points into a standard points table
-    with columns ``x``, ``y``, ``z`` and, if available, ``label`` and ``date``.
+    Wandelt eine beliebige Tabelle von Messpunkten in eine Punkttabelle mit den Spalten
+    ``x``, ``y``, ``z`` und, falls vorhanden, ``label`` und ``date`` um.
 
-    Columns are recognised automatically from their names (see ``COLUMN_ALIASES``),
-    e.g. x/E/Ost/Rechtswert, y/N/Nord/Hochwert, z/Kote/Höhe/GW-Kote, Name/Bohrung, Datum.
-    Any column can be set explicitly to override the automatic recognition.
+    Die Spalten werden am Namen erkannt (siehe ``COLUMN_ALIASES``), z.B. x/E/Ost/Rechtswert,
+    y/N/Nord/Hochwert, z/Kote/Höhe/GW-Kote, Name/Bohrung, Datum. Jede Spalte kann auch
+    direkt angegeben werden.
 
-    If there is no z column but a ground level and a depth below ground (e.g. "Terrain"
-    and "Tiefe"), z is computed as ground - depth.
+    Fehlt eine z-Spalte, aber es gibt Terrainkote und Tiefe (z.B. "Terrain" und "Tiefe"),
+    wird z = Terrain - Tiefe berechnet.
 
-    :param df:          table with the measured points
+    :param df:          Tabelle mit den Messpunkten
     :type df:           pandas.DataFrame
-    :param x:           name of the easting column (default: None, recognised automatically)
+    :param x:           Spalte Ostwert (Standard: automatisch)
     :type x:            str
-    :param y:           name of the northing column (default: None, recognised automatically)
+    :param y:           Spalte Nordwert (Standard: automatisch)
     :type y:            str
-    :param z:           name of the elevation column (default: None, recognised automatically)
+    :param z:           Spalte Kote (Standard: automatisch)
     :type z:            str
-    :param label:       name of the point-name column (default: None, recognised automatically)
+    :param label:       Spalte Punktname (Standard: automatisch)
     :type label:        str
-    :param date:        name of the date column (default: None, recognised automatically)
+    :param date:        Spalte Datum (Standard: automatisch)
     :type date:         str
-    :param ground:      name of the ground-level column, used if there is no z column (default: None)
+    :param ground:      Spalte Terrainkote, falls keine z-Spalte (Standard: automatisch)
     :type ground:       str
-    :param depth:       name of the depth-below-ground column, used if there is no z column (default: None)
+    :param depth:       Spalte Tiefe unter Terrain, falls keine z-Spalte (Standard: automatisch)
     :type depth:        str
-    :param swap_xy:     swap x and y; None swaps automatically if x < y for all points, as in the
-                        old LV03 "Y = east" convention (default: None)
+    :param swap_xy:     x und y vertauschen; None = automatisch, wenn x < y für alle Punkte
+                        (alte LV03-Konvention "Y = Ost") (Standard: None)
     :type swap_xy:      bool
-    :param verbose:     whether to print which columns were used (default: True)
+    :param verbose:     verwendete Spalten ausgeben (Standard: True)
     :type verbose:      bool
 
-    :return:            points table with columns x, y, z (+ label, date)
+    :return:            Punkttabelle
     :rtype:             pandas.DataFrame
 
-    :raises ValueError: if no coordinate or elevation columns can be found
+    :raises ValueError: wenn keine Koordinaten- oder Kote-Spalten gefunden werden
     """
     # Find columns
     cols: Dict[str, Optional[str]] = {
@@ -161,17 +165,16 @@ def load_points(
         **kwargs: Any,
     ) -> _pandas.DataFrame:
     """
-    Function to read an Excel (.xlsx, .xls) or CSV file with measured points
-    and convert it to a standard points table with :func:`prepare_points`.
+    Liest Messpunkte aus einer Excel- (.xlsx, .xls) oder CSV-Datei (siehe :func:`prepare_points`).
 
-    :param path:        path to the file
+    :param path:        Datei
     :type path:         str, pathlib.Path
-    :param sheet_name:  sheet to read from an Excel file (default: 0, the first sheet)
+    :param sheet_name:  Tabellenblatt (Standard: das erste)
     :type sheet_name:   str, int
-    :param kwargs:      keyword arguments for :func:`prepare_points` (x, y, z, label, date, ...)
+    :param kwargs:      weitere Argumente für :func:`prepare_points` (x, y, z, label, ...)
     :type kwargs:       Any
 
-    :return:            points table with columns x, y, z (+ label, date)
+    :return:            Punkttabelle
     :rtype:             pandas.DataFrame
     """
     path = Path(path)
@@ -195,38 +198,33 @@ def points_from_gwdata(
         verbose: bool = True,
     ) -> _pandas.DataFrame:
     """
-    Function to build a points table (x, y, z, label, date, source) from a
-    ``GroundwaterData`` object, ready for fitting and plotting.
+    Erstellt eine Punkttabelle (x, y, z, label, date, source) aus einem ``GroundwaterData``-Objekt.
+    Normalerweise über ``GroundwaterData.to_points`` aufgerufen.
 
-    :param gw:          groundwater data with ``metadata``, ``hand_measurements`` and ``loggers``
-    :type gw:           GroundwaterData
-    :param when:        date/time (e.g. "14.07.2017 10:00"); per well the measurement nearest to it is used.
-                        Alternatively one of "Minimum", "Mittelwert", "Median", "Maximum" to use the
-                        statistics from the hand-measurement sheet.
+    :param gw:          Grundwasserdaten
+    :type gw:           jaeckpy.GWData.GroundwaterData
+    :param when:        Zeitpunkt (pro Messstelle gilt die nächstgelegene Messung), oder "Minimum",
+                        "Mittelwert", "Median", "Maximum" (Statistik im Handmessungs-Blatt)
     :type when:         str, pandas.Timestamp, datetime.datetime
-    :param source:      "logger" for the corrected logger series, "hand" for hand measurements,
-                        "auto" for the logger if available within the tolerance, else the hand measurement
-                        (default: "auto")
+    :param source:      "logger", "hand" oder "auto" (Logger falls vorhanden) (Standard: "auto")
     :type source:       str
-    :param tolerance:   maximum time between `when` and the measurement used, e.g. "1D" or "6h";
-                        None for no limit (default: "3D")
+    :param tolerance:   maximaler zeitlicher Abstand, z.B. "1D"; None = beliebig (Standard: "3D")
     :type tolerance:    str
-    :param wells:       subset of well names (default: None, all wells in the metadata)
+    :param wells:       nur diese Messstellen (Standard: alle)
     :type wells:        list of str
-    :param logger_col:  logger column with the corrected water level (default: "gw_table")
+    :param logger_col:  Logger-Spalte mit dem korrigierten Wasserspiegel (Standard: "gw_table")
     :type logger_col:   str
-    :param kote_suffix: suffix of the hand-measurement level columns (default: "_kote")
+    :param kote_suffix: Endung der Kote-Spalten der Handmessungen (Standard: "_kote")
     :type kote_suffix:  str
-    :param well_of_key: function mapping a logger key to its well name, e.g. "KB08-02_a" -> "KB08-02"
-                        (default: None, strips a trailing "_a", "_b", ...)
+    :param well_of_key: Funktion Logger-Name -> Messstelle (Standard: entfernt "_a", "_b", ...)
     :type well_of_key:  Callable
-    :param verbose:     whether to print which value each well gets (default: True)
+    :param verbose:     ausgeben, welcher Wert pro Messstelle verwendet wird (Standard: True)
     :type verbose:      bool
 
-    :return:            points table with columns x, y, z, label, date, source
+    :return:            Punkttabelle
     :rtype:             pandas.DataFrame
 
-    :raises ValueError: if there is no metadata or no well has a usable value
+    :raises ValueError: wenn keine Kopfdaten oder keine brauchbaren Werte vorhanden sind
     """
     # Check input
     if gw.metadata is None:
@@ -304,7 +302,9 @@ def points_from_gwdata(
 # =============================================================================
 
 def _normalise(name: Any) -> str:
-    """Lower-case a column name and strip everything that is not a letter or digit."""
+    """
+    Spaltenname in Kleinbuchstaben, nur Buchstaben und Ziffern.
+    """
     return re.sub(r"[^0-9a-zäöü]", "", str(name).lower())
 
 
@@ -312,7 +312,9 @@ def _find_column(
         df: _pandas.DataFrame,
         role: str,
     ) -> Optional[str]:
-    """Return the first column of `df` whose normalised name matches an alias of `role`."""
+    """
+    Erste Spalte, deren Name zu einem Alias der Rolle passt (oder None).
+    """
     normalised = {_normalise(c): c for c in df.columns}
 
     # Exact match
@@ -332,7 +334,9 @@ def _find_column(
 
 
 def _default_well_of_key(key: str) -> str:
-    """Logger key -> well name: ``"KB08-02_a"`` -> ``"KB08-02"``."""
+    """
+    Logger-Name -> Messstelle: ``KB08-02_a`` -> ``KB08-02``.
+    """
     return re.sub(r"_[a-z]$", "", str(key))
 
 
@@ -341,7 +345,9 @@ def _nearest(
         values: _pandas.Series,
         t: _pandas.Timestamp,
     ) -> Optional[Tuple[float, _pandas.Timestamp]]:
-    """Value and timestamp of the sample nearest to `t`, ignoring missing values (None if there are none)."""
+    """
+    Wert und Zeitpunkt der Messung, die `t` am nächsten liegt (ohne Lücken); None, wenn keine.
+    """
     ok = values.notna() & times.notna()
     if not ok.any():
         return None

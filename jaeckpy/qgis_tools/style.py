@@ -1,11 +1,16 @@
 """
-Symbology for the hazard layers: KdP symbols from SVG, IK and GK colours.
+Darstellung der Gefahrenebenen: KdP-Symbole aus SVG-Dateien, Farben für IK und GK.
 
-These functions run inside QGIS (Python console or a script run from QGIS).
+Diese Funktionen laufen in QGIS (Python-Konsole oder ein aus QGIS gestartetes Skript).
 """
+
+from __future__ import annotations
 
 # Standard libraries
 import os
+
+# Standard libraries (typing)
+from typing import Optional
 
 # QGIS libraries (only available inside QGIS / its Python environment)
 from qgis.core import (
@@ -19,6 +24,7 @@ from qgis.core import (
     QgsSymbolLayer,
     QgsProperty,
     QgsUnitTypes,
+    QgsVectorLayer,
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
@@ -26,18 +32,42 @@ from qgis.utils import iface
 
 
 def set_kdp_style(
-        layer,
-        field_name = None,
-        svg_folder = None,
-        marker_size = 4.5,
-        line_width = .25,
-        marker_offset = None,
-        marker_int = None,
-        opacity = 0.5,
-        DEBUG=False
-    ):
+        layer: QgsVectorLayer,
+        field_name: Optional[str] = None,
+        svg_folder: Optional[str] = None,
+        marker_size: float = 4.5,
+        line_width: float = .25,
+        marker_offset: Optional[float] = None,
+        marker_int: Optional[float] = None,
+        opacity: float = 0.5,
+        DEBUG: bool = False,
+    ) -> None:
     """
-    Function zum Hochladen von Symbolen von .svg-Datei.
+    Stellt eine KdP-Ebene mit Symbolen aus SVG-Dateien dar: eine Regel pro SVG-Datei für
+    Objekte, deren Attribut `field_name` dem Dateinamen (ohne .svg) entspricht.
+
+    - Punkte: SVG als Symbol, gedreht nach dem Attribut "rotation".
+    - Linien: rote Linie mit wiederholtem SVG-Symbol (Bl-ak/Bl-wak um 180° gedreht).
+    - Flächen: Füllung "yellow" (#f3e600) oder "brown" (#f39323) nach `field_name`.
+
+    :param layer:           Ebene
+    :type layer:            qgis.core.QgsVectorLayer
+    :param field_name:      Attribut mit Symbolname bzw. Farbe
+    :type field_name:       str
+    :param svg_folder:      Ordner mit den SVG-Symbolen
+    :type svg_folder:       str
+    :param marker_size:     Symbolgrösse in mm (Standard: 4.5)
+    :type marker_size:      float
+    :param line_width:      Linienbreite in mm (Standard: 0.25)
+    :type line_width:       float
+    :param marker_offset:   Abstand der Symbole von der Linie in mm (Standard: marker_size / 8)
+    :type marker_offset:    float
+    :param marker_int:      Abstand der Symbole entlang der Linie in mm (Standard: marker_size · 1.25)
+    :type marker_int:       float
+    :param opacity:         Deckkraft der Flächen (Standard: 0.5)
+    :type opacity:          float
+    :param DEBUG:           Kontrollausgaben (Standard: False)
+    :type DEBUG:            bool
     """
     # Reset rules
     rules = QgsRuleBasedRenderer.Rule(None)
@@ -141,14 +171,20 @@ def set_kdp_style(
     iface.layerTreeView().refreshLayerSymbology(layer.id())
 
 
-def set_ik_style(layer, field_name="int", opacity=0.5):
+def set_ik_style(
+        layer: QgsVectorLayer,
+        field_name: str = "int",
+        opacity: float = 0.5,
+    ) -> None:
     """
-    Colours polygons by intensity value (int):
-      0 - transparent, no edge
-      1 - yellow
-      2 - blue  
-      3 - red
-    Never draws an edge/border, regardless of intensity.
+    Färbt IK-Flächen nach Intensität, ohne Umrandung: 0 transparent, 1 gelb, 2 blau, 3 rot.
+
+    :param layer:       Ebene
+    :type layer:        qgis.core.QgsVectorLayer
+    :param field_name:  Attribut mit der Intensität (Standard: "int")
+    :type field_name:   str
+    :param opacity:     Deckkraft (Standard: 0.5)
+    :type opacity:      float
     """
     INTENSITY_STYLES = {
         0: {"fill": None},
@@ -182,15 +218,26 @@ def set_ik_style(layer, field_name="int", opacity=0.5):
     layer.triggerRepaint()
 
 
-def set_gk_style(layer, field_name="matrix_nr", kategorie=None, opacity=0.5):
+def set_gk_style(
+        layer: QgsVectorLayer,
+        field_name: str = "matrix_nr",
+        kategorie: Optional[str] = None,
+        opacity: float = 0.5,
+    ) -> None:
     """
-    Colours polygons by final hazard matrix number:
-      Recurrence processes (Hm/St/Rs), 1-9 scale:
-        1-3 = gelb (geringe Gefährdung)
-        4-6 = blau (mittlere Gefährdung)
-        7-9 = rot  (erhebliche Gefährdung)
-      Rp, 1-3 scale:
-        1 = gelb, 2 = blau, 3 = rot
+    Färbt Gefahrenkarten-Flächen nach Matrixnummer.
+
+    - Hm/St/Rs, Skala 1-9: 1-3 gelb (gering), 4-6 blau (mittel), 7-9 rot (erheblich).
+    - Rp, Skala 1-3: 1 gelb, 2 blau, 3 rot.
+
+    :param layer:       Ebene
+    :type layer:        qgis.core.QgsVectorLayer
+    :param field_name:  Attribut mit der Matrixnummer (Standard: "matrix_nr")
+    :type field_name:   str
+    :param kategorie:   Prozess; "Rp" wählt die Skala 1-3 (Standard: Skala 1-9)
+    :type kategorie:    str
+    :param opacity:     Deckkraft (Standard: 0.5)
+    :type opacity:      float
     """
     # Full 9-step scale: 3 shades per colour band, darkest = most severe within its band
     GK_STYLES_9 = {

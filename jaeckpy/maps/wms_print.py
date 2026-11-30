@@ -1,5 +1,5 @@
 """
-Geocoding (swisstopo) and simple map prints from WMS services and the maps.zh.ch print service.
+Geocodierung (swisstopo) und einfache Kartenausdrucke aus WMS-Diensten und dem Druckdienst von maps.zh.ch.
 """
 
 # Standard libraries
@@ -26,15 +26,15 @@ ZH_PRINT_URL: str = "https://maps.zh.ch/print/create.json"
 
 def geocode(address: str) -> Tuple[float, float, str]:
     """
-    Function to convert an address into LV95 coordinates with the swisstopo search API.
+    Sucht die LV95-Koordinaten einer Adresse (swisstopo-Suchdienst).
 
-    :param address:     address, e.g. "Schaffhauserstrasse 492, Zürich"
+    :param address:     Adresse, z.B. "Schaffhauserstrasse 492, Zürich"
     :type address:      str
 
-    :return:            easting, northing and the label of the match
+    :return:            Ostwert, Nordwert und Bezeichnung des Treffers
     :rtype:             tuple of (float, float, str)
 
-    :raises IndexError: if the address is not found
+    :raises IndexError: wenn die Adresse nicht gefunden wird
     """
     response = _requests.get(
         GEOCODING_URL,
@@ -63,22 +63,22 @@ def bbox_from_center(
         dpi: float = 96,
     ) -> BBox:
     """
-    Function to compute a WMS bounding box from a centre point and a map scale.
+    Berechnet den WMS-Ausschnitt aus Mittelpunkt und Massstab.
 
-    :param x:           easting of the centre
+    :param x:           Ostwert des Mittelpunkts
     :type x:            float
-    :param y:           northing of the centre
+    :param y:           Nordwert des Mittelpunkts
     :type y:            float
-    :param scale:       map scale denominator
+    :param scale:       Massstabszahl
     :type scale:        int
-    :param width_px:    image width in pixels (default: 1162)
+    :param width_px:    Bildbreite in Pixel (Standard: 1162)
     :type width_px:     int
-    :param height_px:   image height in pixels (default: 192)
+    :param height_px:   Bildhöhe in Pixel (Standard: 192)
     :type height_px:    int
-    :param dpi:         screen resolution the scale refers to (default: 96)
+    :param dpi:         Bildschirmauflösung, auf die sich der Massstab bezieht (Standard: 96)
     :type dpi:          float
 
-    :return:            bounding box (xmin, ymin, xmax, ymax)
+    :return:            Ausschnitt (xmin, ymin, xmax, ymax)
     :rtype:             tuple of float
     """
     meters_per_pixel = scale / (dpi * 39.37)
@@ -96,20 +96,20 @@ def build_wms_url(
         height: int = 192,
     ) -> str:
     """
-    Function to build a WMS 1.1.1 GetMap URL in LV95.
+    Erstellt eine WMS-1.1.1-GetMap-Adresse in LV95.
 
-    :param base_url:    WMS endpoint, e.g. "https://maps.zh.ch/wms/AVswZH"
+    :param base_url:    WMS-Adresse, z.B. "https://maps.zh.ch/wms/AVswZH"
     :type base_url:     str
-    :param layers:      layer name(s)
+    :param layers:      Ebene(n)
     :type layers:       str, list of str
-    :param bbox:        bounding box (xmin, ymin, xmax, ymax)
+    :param bbox:        Ausschnitt (xmin, ymin, xmax, ymax)
     :type bbox:         tuple of float
-    :param width:       image width in pixels (default: 1162)
+    :param width:       Bildbreite in Pixel (Standard: 1162)
     :type width:        int
-    :param height:      image height in pixels (default: 192)
+    :param height:      Bildhöhe in Pixel (Standard: 192)
     :type height:       int
 
-    :return:            GetMap URL
+    :return:            GetMap-Adresse
     :rtype:             str
     """
     if not isinstance(layers, str):
@@ -135,16 +135,16 @@ def wms_to_pdf(
         dpi: float = 300,
     ) -> Path:
     """
-    Function to download a WMS image and save it as a PDF.
+    Lädt ein WMS-Bild und speichert es als PDF.
 
-    :param wms_url:     GetMap URL
+    :param wms_url:     GetMap-Adresse
     :type wms_url:      str
-    :param out_path:    output PDF
+    :param out_path:    PDF-Datei
     :type out_path:     str, pathlib.Path
-    :param dpi:         resolution stored in the PDF (default: 300)
+    :param dpi:         Auflösung im PDF (Standard: 300)
     :type dpi:          float
 
-    :return:            path of the PDF
+    :return:            Pfad des PDFs
     :rtype:             pathlib.Path
     """
     response = _requests.get(wms_url, timeout=60)
@@ -167,20 +167,20 @@ def render_address_to_pdf(
         out_path: PathLike,
     ) -> Path:
     """
-    Function to make a PDF map around an address: geocode, compute the bounding box, download, save.
+    Erstellt ein Karten-PDF um eine Adresse: geocodieren, Ausschnitt berechnen, laden, speichern.
 
-    :param address:         address
+    :param address:         Adresse
     :type address:          str
-    :param base_wms_url:    WMS endpoint
+    :param base_wms_url:    WMS-Adresse
     :type base_wms_url:     str
-    :param layers:          layer name(s)
+    :param layers:          Ebene(n)
     :type layers:           str, list of str
-    :param scale:           map scale denominator
+    :param scale:           Massstabszahl
     :type scale:            int
-    :param out_path:        output PDF
+    :param out_path:        PDF-Datei
     :type out_path:         str, pathlib.Path
 
-    :return:                path of the PDF
+    :return:                Pfad des PDFs
     :rtype:                 pathlib.Path
     """
     x, y, _label = geocode(address)
@@ -198,14 +198,14 @@ def load_print_template(
         template_dir: PathLike = "templates",
     ) -> Dict[str, Any]:
     """
-    Function to load a JSON print template (a captured maps.zh.ch print request).
+    Lädt eine Druckvorlage (eine aufgezeichnete Druckanfrage von maps.zh.ch) aus einer JSON-Datei.
 
-    :param name:            template name without ".json"
+    :param name:            Name der Vorlage ohne ".json"
     :type name:             str
-    :param template_dir:    folder with the templates (default: "templates")
+    :param template_dir:    Ordner mit den Vorlagen (Standard: "templates")
     :type template_dir:     str, pathlib.Path
 
-    :return:                print request
+    :return:                Druckanfrage
     :rtype:                 dict
     """
     return json.loads((Path(template_dir) / f"{name}.json").read_text())
@@ -213,11 +213,11 @@ def load_print_template(
 
 class PrintClient:
     """
-    Class to render PDFs with the maps.zh.ch print service from a captured request template.
+    Erstellt PDFs mit dem Druckdienst von maps.zh.ch aus einer aufgezeichneten Druckvorlage.
 
-    :param print_url:   print service endpoint (default: ``ZH_PRINT_URL``)
+    :param print_url:   Adresse des Druckdiensts (Standard: ``ZH_PRINT_URL``)
     :type print_url:    str
-    :param timeout:     request timeout in s (default: 120)
+    :param timeout:     maximale Wartezeit in s (Standard: 120)
     :type timeout:      float
     """
     def __init__(
@@ -237,23 +237,23 @@ class PrintClient:
             out_path: PathLike,
         ) -> Path:
         """
-        Function to render one map: the template is centred on (x, y) at the given scale.
+        Druckt eine Karte: die Vorlage wird auf (x, y) im gewünschten Massstab zentriert.
 
-        :param template:    print request (see :func:`load_print_template`)
+        :param template:    Druckanfrage (siehe :func:`load_print_template`)
         :type template:     dict
-        :param x:           easting of the map centre
+        :param x:           Ostwert des Kartenmittelpunkts
         :type x:            float
-        :param y:           northing of the map centre
+        :param y:           Nordwert des Kartenmittelpunkts
         :type y:            float
-        :param scale:       map scale denominator
+        :param scale:       Massstabszahl
         :type scale:        int
-        :param out_path:    output PDF
+        :param out_path:    PDF-Datei
         :type out_path:     str, pathlib.Path
 
-        :return:            path of the PDF
+        :return:            Pfad des PDFs
         :rtype:             pathlib.Path
 
-        :raises RuntimeError: if the print service returns an error
+        :raises RuntimeError: wenn der Druckdienst einen Fehler meldet
         """
         payload: Dict[str, Any] = copy.deepcopy(template)
         pages: List[Dict[str, Any]] = payload["pages"]

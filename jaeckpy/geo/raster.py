@@ -1,16 +1,11 @@
 """
-Generic raster processing with GDAL. Nothing in here knows what a slope or an aspect is.
+Allgemeine Rasterverarbeitung mit GDAL (ohne Bezug zu Neigung oder Exposition).
 
-Contents:
-
-- ``GridContext``: the shared grid facts (CRS, geotransform, size, tiling) that every step
-  needs; ``jaeckpy.geo.terrain.TerrainContext`` extends it with the DTM/slope/aspect bands.
-- warping: :func:`resample_raster`, :func:`mask_raster_by_reference`
-- mask creation: :func:`create_mask_raster`
-- raster <-> vector: :func:`polygonize_mask_to_geoms`, :func:`rasterize_polygon_mask`,
+- ``GridContext``: gemeinsame Angaben zum Raster (Koordinatensystem, Lage, Grösse, Kacheln)
+- Umrechnen: :func:`resample_raster`, :func:`mask_raster_by_reference`
+- Masken: :func:`create_mask_raster`
+- Raster <-> Vektor: :func:`polygonize_mask_to_geoms`, :func:`rasterize_polygon_mask`,
   :func:`rasterize_polygons_with_ids`, :func:`polygon_zonal_values`, :func:`raster_footprint`
-
-Imports ``geometry`` (leaf), never ``terrain`` or ``pipeline``.
 """
 
 # Standard libraries
@@ -48,30 +43,29 @@ gtiff_driver = gdal.GetDriverByName("GTiff")
 @dataclass
 class GridContext:
     """
-    Class that holds everything about the working raster grid, with no reference to what the
-    bands mean. Build one with :func:`build_grid_context`, or let
-    ``jaeckpy.geo.terrain.build_terrain_context`` return a ``TerrainContext`` (a GridContext
-    plus the DTM/slope/aspect bands); every function in this module accepts either.
+    Angaben zum Arbeitsraster, unabhängig davon, was die Bänder bedeuten. Erstellen mit
+    :func:`build_grid_context`; ``jaeckpy.geo.terrain.TerrainContext`` erweitert sie um
+    Höhenmodell, Neigung und Exposition. Alle Funktionen dieses Moduls akzeptieren beide.
 
-    :param srs:             spatial reference
+    :param srs:             Koordinatensystem
     :type srs:              osgeo.osr.SpatialReference
-    :param projection:      projection as WKT
+    :param projection:      Projektion als WKT
     :type projection:       str
-    :param geotransform:    GDAL geotransform
+    :param geotransform:    GDAL-Geotransformation
     :type geotransform:     tuple of float
-    :param x_size:          number of columns
+    :param x_size:          Anzahl Spalten
     :type x_size:           int
-    :param y_size:          number of rows
+    :param y_size:          Anzahl Zeilen
     :type y_size:           int
-    :param pixel_size_x:    pixel width in m
+    :param pixel_size_x:    Pixelbreite in m
     :type pixel_size_x:     float
-    :param pixel_size_y:    pixel height in m (positive)
+    :param pixel_size_y:    Pixelhöhe in m (positiv)
     :type pixel_size_y:     float
-    :param avg_pixel_size:  mean of pixel width and height in m
+    :param avg_pixel_size:  mittlere Pixelgrösse in m
     :type avg_pixel_size:   float
-    :param tile_rows:       rows per processing tile
+    :param tile_rows:       Zeilen pro Kachel
     :type tile_rows:        int
-    :param tile_starts:     first row of each tile
+    :param tile_starts:     erste Zeile jeder Kachel
     :type tile_starts:      list of int
     """
     srs: Any
@@ -91,15 +85,14 @@ def grid_fields(
         tile_rows: int,
     ) -> Dict[str, Any]:
     """
-    Function to derive the GridContext fields from an open dataset, as a dict, so subclasses
-    can splat them: ``TerrainContext(**grid_fields(ds, n), ...)``.
+    Liest die GridContext-Angaben aus einem geöffneten Raster (als dict).
 
-    :param ds:          open raster
+    :param ds:          geöffnetes Raster
     :type ds:           osgeo.gdal.Dataset
-    :param tile_rows:   rows per processing tile
+    :param tile_rows:   Zeilen pro Kachel
     :type tile_rows:    int
 
-    :return:            GridContext fields
+    :return:            Angaben
     :rtype:             dict
     """
     geotransform = ds.GetGeoTransform()
@@ -126,15 +119,14 @@ def build_grid_context(
         tile_rows: int,
     ) -> GridContext:
     """
-    Function to build a GridContext for a single raster, for code that needs the grid but not
-    the terrain bands.
+    Erstellt den GridContext eines einzelnen Rasters.
 
-    :param raster_path: path to the raster
+    :param raster_path: Raster
     :type raster_path:  str
-    :param tile_rows:   rows per processing tile
+    :param tile_rows:   Zeilen pro Kachel
     :type tile_rows:    int
 
-    :return:            grid context
+    :return:            Rasterangaben
     :rtype:             GridContext
     """
     ds = gdal.Open(raster_path)
@@ -149,16 +141,15 @@ def assert_rasters_aligned(
         tolerance: float = 1e-6,
     ) -> None:
     """
-    Function to guard against silently mixing rasters on different grids (e.g. native
-    slope/aspect next to a resampled DTM with recomputation disabled). A misalignment would
-    otherwise just produce subtly wrong zonal statistics and strip walks, with no error at all.
+    Prüft, ob Raster dasselbe Pixelraster haben. Verschobene Raster würden sonst ohne
+    Fehlermeldung falsche Resultate liefern.
 
-    :param datasets:    open rasters by name; the first one is the reference
+    :param datasets:    geöffnete Raster nach Name; das erste ist die Referenz
     :type datasets:     dict of osgeo.gdal.Dataset
-    :param tolerance:   allowed difference per geotransform coefficient (default: 1e-6)
+    :param tolerance:   erlaubte Abweichung der Geotransformation (Standard: 1e-6)
     :type tolerance:    float
 
-    :raises RuntimeError: if sizes or geotransforms differ
+    :raises RuntimeError: bei unterschiedlicher Grösse oder Lage
     """
     names = list(datasets.keys())
     ref_ds = datasets[names[0]]
@@ -180,15 +171,14 @@ def tile_windows(
         margin: int = 0,
     ) -> Iterator[Tuple[int, int, int, int, int]]:
     """
-    Function to iterate over the processing tiles, optionally with a halo of `margin` rows on
-    each side. Use this when adding another tile loop.
+    Durchläuft die Kacheln, optional mit `margin` Zeilen Überlappung auf jeder Seite.
 
-    :param ctx:             working grid
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
-    :param margin:          halo rows on each side (default: 0)
+    :param margin:          Überlappung in Zeilen (Standard: 0)
     :type margin:           int
 
-    :return:                per tile: (tile_start, core_rows, read_row_start, read_row_count, core_offset)
+    :return:                pro Kachel (tile_start, core_rows, read_row_start, read_row_count, core_offset)
     :rtype:                 iterator of tuple of int
     """
     for tile_start in ctx.tile_starts:
@@ -204,12 +194,12 @@ def tile_windows(
 # ----------------------------------------------------------------------
 def ogr_to_shapely(ogr_geom: ogr.Geometry) -> BaseGeometry:
     """
-    Function to convert an OGR geometry to shapely.
+    Wandelt eine OGR-Geometrie in shapely um.
 
-    :param ogr_geom:    OGR geometry
+    :param ogr_geom:    OGR-Geometrie
     :type ogr_geom:     osgeo.ogr.Geometry
 
-    :return:            shapely geometry
+    :return:            shapely-Geometrie
     :rtype:             shapely.geometry.base.BaseGeometry
     """
     return shapely_wkb.loads(bytes(ogr_geom.ExportToWkb()))
@@ -217,12 +207,12 @@ def ogr_to_shapely(ogr_geom: ogr.Geometry) -> BaseGeometry:
 
 def shapely_to_ogr(geom: BaseGeometry) -> ogr.Geometry:
     """
-    Function to convert a shapely geometry to OGR.
+    Wandelt eine shapely-Geometrie in OGR um.
 
-    :param geom:        shapely geometry
+    :param geom:        shapely-Geometrie
     :type geom:         shapely.geometry.base.BaseGeometry
 
-    :return:            OGR geometry
+    :return:            OGR-Geometrie
     :rtype:             osgeo.ogr.Geometry
     """
     return ogr.CreateGeometryFromWkb(geom.wkb)
@@ -238,19 +228,19 @@ def resample_raster(
         target_res_m: float,
     ) -> None:
     """
-    Function to resample a raster to a new resolution (LZW-compressed, tiled GeoTIFF).
-    An existing output file is overwritten.
+    Rechnet ein Raster auf eine neue Auflösung um (GeoTIFF, LZW-komprimiert). Eine bestehende
+    Ausgabedatei wird überschrieben.
 
-    :param src_path:        input raster
+    :param src_path:        Eingaberaster
     :type src_path:         str
-    :param out_path:        output raster
+    :param out_path:        Ausgaberaster
     :type out_path:         str
-    :param resample_alg:    GDAL resampling algorithm, e.g. "average", "bilinear", "near"
+    :param resample_alg:    Methode, z.B. "average", "bilinear", "near"
     :type resample_alg:     str
-    :param target_res_m:    target pixel size in m
+    :param target_res_m:    Pixelgrösse in m
     :type target_res_m:     float
 
-    :raises RuntimeError:   if gdal.Warp fails
+    :raises RuntimeError:   wenn gdal.Warp fehlschlägt
     """
     if os.path.exists(out_path):
         os.remove(out_path)
@@ -270,17 +260,18 @@ def create_mask_raster(
         dtype: int = gdal.GDT_Byte,
     ) -> gdal.Dataset:
     """
-    Function to create an all-zero single-band raster on the grid of `ctx` and return it open
-    for writing (set it to None when done). An existing file is overwritten.
+    Erstellt ein leeres Maskenraster (alles 0) auf dem Raster von `ctx` und gibt es zum
+    Schreiben geöffnet zurück. Eine bestehende Datei wird überschrieben.
 
-    :param path:            output raster
+    :param path:            Ausgaberaster
     :type path:             str
-    :param ctx:             working grid
+
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
-    :param dtype:           GDAL data type (default: gdal.GDT_Byte)
+    :param dtype:           GDAL-Datentyp (Standard: gdal.GDT_Byte)
     :type dtype:            int
 
-    :return:                open dataset
+    :return:                geöffnetes Raster
     :rtype:                 osgeo.gdal.Dataset
     """
     if os.path.exists(path):
@@ -304,20 +295,18 @@ def mask_raster_by_reference(
         dilate_border: bool = True,
     ) -> None:
     """
-    Function to set `target_path` to nodata wherever `reference_path` is invalid, so rasters
-    derived from the same source share one nodata footprint. Handles the three ways a
-    reference can flag invalid pixels: a mask/alpha band, a NoData value, or NaN.
-    ``jaeckpy.geo.terrain.mask_derived_by_dtm`` is the slope/aspect-from-DTM version of this.
+    Setzt ein Raster überall dort auf NoData, wo das Referenzraster ungültig ist, damit
+    abgeleitete Raster denselben Datenbereich haben. Erkennt Maskenband, NoData-Wert und NaN.
 
-    :param target_path:     raster to modify in place
+    :param target_path:     zu änderndes Raster
     :type target_path:      str
-    :param reference_path:  raster that defines the valid area
+    :param reference_path:  Referenzraster
     :type reference_path:   str
-    :param out_nodata:      nodata value written to the target (default: -9999.0)
+    :param out_nodata:      NoData-Wert (Standard: -9999.0)
     :type out_nodata:       float
-    :param tile_rows:       rows processed per block (default: 1024)
+    :param tile_rows:       Zeilen pro Block (Standard: 1024)
     :type tile_rows:        int
-    :param dilate_border:   grow the invalid area by one pixel, to drop edge artefacts (default: True)
+    :param dilate_border:   ungültigen Bereich um ein Pixel vergrössern (Randeffekte) (Standard: True)
     :type dilate_border:    bool
     """
     ref_ds = gdal.Open(reference_path)
@@ -362,14 +351,15 @@ def polygonize_mask_to_geoms(
         ctx: GridContext,
     ) -> List[BaseGeometry]:
     """
-    Function to polygonize a binary mask (gdal.Polygonize) and return the value == 1 features.
+    Wandelt eine 0/1-Maske in Polygone um (Pixel mit Wert 1).
 
-    :param mask_tif_path:   binary mask raster
+    :param mask_tif_path:   Maskenraster
     :type mask_tif_path:    str
-    :param ctx:             working grid
+
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
 
-    :return:                polygons of the mask (background dropped)
+    :return:                Polygone
     :rtype:                 list of shapely.geometry.base.BaseGeometry
     """
     mask_ds = gdal.Open(mask_tif_path)
@@ -400,21 +390,20 @@ def polygon_pixel_window(
         pad: int = 1,
     ) -> Optional[PixelWindow]:
     """
-    Function to get the pixel window of a geometry's envelope (+ pad), clipped to the raster.
+    Berechnet das Pixelfenster um die Ausdehnung einer Geometrie (+ Rand), begrenzt auf das Raster.
 
-    :param geom:            geometry
+    :param geom:            Geometrie
     :type geom:             shapely.geometry.base.BaseGeometry
-    :param ds_x_size:       raster width in pixels
+    :param ds_x_size:       Rasterbreite in Pixel
     :type ds_x_size:        int
-    :param ds_y_size:       raster height in pixels
+    :param ds_y_size:       Rasterhöhe in Pixel
     :type ds_y_size:        int
-    :param geotransform:    raster geotransform
+    :param geotransform:    Geotransformation des Rasters
     :type geotransform:     tuple of float
-    :param pad:             extra pixels on each side (default: 1)
+    :param pad:             Rand in Pixel (Standard: 1)
     :type pad:              int
 
-    :return:                (col_min, row_min, width, height, sub_geotransform), or None if the
-                            window is empty
+    :return:                (Spalte, Zeile, Breite, Höhe, Geotransformation des Fensters), oder None
     :rtype:                 tuple
     """
     minx, miny, maxx, maxy = geom.bounds
@@ -441,20 +430,21 @@ def rasterize_polygon_mask(
         ctx: GridContext,
     ) -> np.ndarray:
     """
-    Function to rasterize one polygon into a 0/1 mask on a sub-window (ALL_TOUCHED).
+    Rastert ein Polygon in eine 0/1-Maske auf einem Ausschnitt (alle berührten Pixel).
 
-    :param geom:                polygon
+    :param geom:                Polygon
     :type geom:                 shapely.geometry.base.BaseGeometry
-    :param width:               window width in pixels
+    :param width:               Breite in Pixel
     :type width:                int
-    :param height:              window height in pixels
+    :param height:              Höhe in Pixel
     :type height:               int
-    :param sub_geotransform:    geotransform of the window
+    :param sub_geotransform:    Geotransformation des Ausschnitts
     :type sub_geotransform:     tuple of float
-    :param ctx:             working grid
+
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
 
-    :return:                    mask, 1 inside the polygon
+    :return:                    Maske, 1 im Polygon
     :rtype:                     numpy.ndarray
     """
     mask_ds = gdal.GetDriverByName("MEM").Create("", width, height, 1, gdal.GDT_Byte)
@@ -481,19 +471,19 @@ def polygon_zonal_values(
         ctx: GridContext,
     ) -> Optional[np.ndarray]:
     """
-    Function to read the pixel values of a band covered by a polygon, from a small
-    bounding-box window instead of the full raster.
+    Liest die Pixelwerte eines Bands innerhalb eines Polygons (nur aus einem kleinen Fenster).
 
-    :param geom:            polygon
+    :param geom:            Polygon
     :type geom:             shapely.geometry.base.BaseGeometry
-    :param band:            raster band
+    :param band:            Rasterband
     :type band:             osgeo.gdal.Band
-    :param nodata:          nodata value to ignore (NaN is always ignored)
+    :param nodata:          zu ignorierender NoData-Wert (NaN wird immer ignoriert)
     :type nodata:           float
-    :param ctx:             working grid
+
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
 
-    :return:                valid pixel values, or None if there are none
+    :return:                gültige Werte, oder None
     :rtype:                 numpy.ndarray
     """
     window = polygon_pixel_window(geom, ctx.x_size, ctx.y_size, ctx.geotransform)
@@ -519,16 +509,16 @@ def rasterize_polygons_with_ids(
         ctx: GridContext,
     ) -> None:
     """
-    Function to rasterize polygons into an Int32 label raster, burning each polygon's id: the
-    label raster the strip-growth walk uses to look up each boundary pixel's own step budget.
+    Rastert Polygone in ein Int32-Raster, jedes Polygon mit seiner Nummer.
 
-    :param geoms:           polygons
+    :param geoms:           Polygone
     :type geoms:            list of shapely.geometry.base.BaseGeometry
-    :param poly_ids:        one id per polygon
+    :param poly_ids:        eine Nummer pro Polygon
     :type poly_ids:         list of int
-    :param path:            output raster
+    :param path:            Ausgaberaster
     :type path:             str
-    :param ctx:             working grid
+
+    :param ctx:             Rasterangaben
     :type ctx:              GridContext
     """
     label_ds = create_mask_raster(path, ctx, dtype=gdal.GDT_Int32)
@@ -553,23 +543,18 @@ def raster_footprint(
         simplify_tolerance: float = 0.0,
     ) -> BaseGeometry:
     """
-    Function to get the polygon of a raster's valid-data footprint, i.e. the study perimeter
-    when the DTM was clipped to one.
+    Gibt die Fläche mit gültigen Daten eines Rasters als Polygon zurück, z.B. den
+    Perimeter, auf den ein Höhenmodell zugeschnitten wurde.
 
-    Uses the band's mask (alpha band, internal mask or NoData value). If the raster declares
-    every pixel valid, the footprint is its extent.
-
-    :param raster_path:         raster
+    :param raster_path:         Raster
     :type raster_path:          str
-    :param target_res_m:        coarsen the mask to this resolution before polygonizing; on a
-                                2 m canton-sized DTM a full-resolution trace is slow and needlessly
-                                detailed (default: None, full resolution)
+    :param target_res_m:        vor dem Umwandeln auf diese Auflösung vergröbern (schneller bei
+                                grossen Rastern) (Standard: volle Auflösung)
     :type target_res_m:         float
-    :param simplify_tolerance:  simplification tolerance in m; a pixel-traced outline has about
-                                one vertex per boundary step (default: 0.0, none)
+    :param simplify_tolerance:  Vereinfachung in m (Standard: 0.0, keine)
     :type simplify_tolerance:   float
 
-    :return:                    footprint polygon
+    :return:                    Polygon
     :rtype:                     shapely.geometry.base.BaseGeometry
     """
     ds = gdal.Open(raster_path)

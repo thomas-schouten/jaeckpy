@@ -1,11 +1,16 @@
 """
-Print layouts in QGIS: map sheets from rectangles, coordinate ticks, PDF export, printing, screenshots.
+Drucklayouts in QGIS: Kartenblätter aus Rechtecken, Koordinatenticks, PDF-Export, Drucken, Bildschirmkopien.
 
-These functions run inside QGIS (Python console or a script run from QGIS).
+Diese Funktionen laufen in QGIS (Python-Konsole oder ein aus QGIS gestartetes Skript).
 """
+
+from __future__ import annotations
 
 # Standard libraries
 import os
+
+# Standard libraries (typing)
+from typing import Literal, Optional, Sequence, Union
 
 # QGIS libraries (only available inside QGIS / its Python environment)
 from qgis.core import (
@@ -35,30 +40,25 @@ from .layers import get_rectangle_geometry, rectangle_orientation, set_visible_l
 
 
 def add_coordinate_ticks(
-    map_item,
-    interval_x=1000,
-    interval_y=1000,
-    tick_length=3,
-):
+        map_item: QgsLayoutItemMap,
+        interval_x: float = 1000,
+        interval_y: float = 1000,
+        tick_length: float = 3,
+    ) -> QgsLayoutItemMapGrid:
     """
-    Add coordinate tick marks (frame ticks pointing inward) to a layout map.
-    No grid lines are drawn — only border ticks and coordinates.
+    Fügt einer Layoutkarte Koordinatenticks mit Beschriftung am Rand hinzu (ohne Gitterlinien).
 
-    Parameters
-    ----------
-    map_item : QgsLayoutItemMap
-        Layout map item.
-    interval_x : float, optional
-        Tick spacing in map units (default = 1000).
-    interval_y : float, optional
-        Tick spacing in map units (default = 1000).
-    tick_length : float, optional
-        Length of tick marks in mm (default = 3).
+    :param map_item:    Karte im Layout
+    :type map_item:     qgis.core.QgsLayoutItemMap
+    :param interval_x:  Abstand in m (Standard: 1000)
+    :type interval_x:   float
+    :param interval_y:  Abstand in m (Standard: 1000)
+    :type interval_y:   float
+    :param tick_length: Länge der Ticks in mm (Standard: 3)
+    :type tick_length:  float
 
-    Returns
-    -------
-    QgsLayoutItemMapGrid
-        Created grid object.
+    :return:            Gitter
+    :rtype:             qgis.core.QgsLayoutItemMapGrid
     """
 
     grid = QgsLayoutItemMapGrid("coord_ticks", map_item)
@@ -100,39 +100,38 @@ def add_coordinate_ticks(
 
 
 def create_layout(
-    name, 
-    orientation, 
-    rect_geom,
-    rect_name, 
-    scale, 
-    title = "Karte",
-    north_arrow_path=QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg", 
-    margin_mm=5
-):
+        name: str,
+        orientation: "QgsLayoutItemPage.Orientation",
+        rect_geom: QgsGeometry,
+        rect_name: str,
+        scale: float,
+        title: str = "Karte",
+        north_arrow_path: str = QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg",
+        margin_mm: float = 5,
+    ) -> QgsPrintLayout:
     """
-    Create a new print layout with a map, legend area, north arrow and scale bar.
+    Erstellt ein Drucklayout mit Karte, Platz für die Legende, Nordpfeil und Massstabsbalken.
+    Ein Layout mit demselben Namen wird ersetzt.
 
-    If a layout with the same name exists, it is replaced.
+    :param name:                Name des Layouts
+    :type name:                 str
+    :param orientation:         Hoch- oder Querformat
+    :type orientation:          qgis.core.QgsLayoutItemPage.Orientation
+    :param rect_geom:           Geometrie, die den Kartenausschnitt bestimmt
+    :type rect_geom:            qgis.core.QgsGeometry
+    :param rect_name:           Name des Kartenblatts (wird angezeigt)
+    :type rect_name:            str
+    :param scale:               Massstabszahl
+    :type scale:                float
+    :param title:               Titel (Standard: "Karte")
+    :type title:                str
+    :param north_arrow_path:    SVG des Nordpfeils (Standard: QGIS NorthArrow_04)
+    :type north_arrow_path:     str
+    :param margin_mm:           Seitenrand in mm (Standard: 5)
+    :type margin_mm:            float
 
-    Parameters
-    ----------
-    name : str
-        Name of the layout.
-    orientation : QgsLayoutItemPage.Orientation
-        Page orientation (Portrait or Landscape).
-    rect_geom : QgsGeometry
-        Geometry used to set the map extent.
-    scale : float
-        Target map scale.
-    north_arrow_path : str
-        File path to the north arrow image.
-    margin_mm : float, optional
-        Page margin in millimeters (default = 5).
-
-    Returns
-    -------
-    QgsPrintLayout
-        The created layout.
+    :return:                    Layout
+    :rtype:                     qgis.core.QgsPrintLayout
     """
     project = QgsProject.instance()
     manager = project.layoutManager()
@@ -263,30 +262,29 @@ def create_layout(
     return layout
 
 
-def layout_on_rectangle(layout_name, layer_name, rect_name, rectangle_name_field, margin_mm=5):
+def layout_on_rectangle(
+        layout_name: str,
+        layer_name: str,
+        rect_name: str,
+        rectangle_name_field: str,
+        margin_mm: float = 5,
+    ) -> None:
     """
-    Resize and position an existing layout's map frame to match a rectangle feature.
+    Passt Grösse und Lage der Karte in einem bestehenden Layout an ein Kartenblatt-Rechteck an
+    (Seitenverhältnis bleibt erhalten).
 
-    The map frame is resized to maintain the rectangle's aspect ratio and
-    positioned within the page margins.
+    :param layout_name:             Name des Layouts
+    :type layout_name:              str
+    :param layer_name:              Ebene mit den Kartenblättern
+    :type layer_name:               str
+    :param rect_name:               Name des Kartenblatts
+    :type rect_name:                str
+    :param rectangle_name_field:    Attribut mit dem Namen
+    :type rectangle_name_field:     str
+    :param margin_mm:               Seitenrand in mm (Standard: 5)
+    :type margin_mm:                float
 
-    Parameters
-    ----------
-    layout_name : str
-        Name of the existing layout.
-    layer_name : str
-        Name of the layer containing rectangles.
-    rect_name : str
-        Attribute value identifying the rectangle.
-    rectangle_name_field : str
-        Field used to identify the rectangle.
-    margin_mm : float, optional
-        Page margin in millimeters (default = 5).
-
-    Raises
-    ------
-    ValueError
-        If layout, map item, layer, or feature is not found.
+    :raises ValueError:             wenn Layout, Karte, Ebene oder Objekt fehlt
     """
     project = QgsProject.instance()
     manager = project.layoutManager()
@@ -344,18 +342,27 @@ def layout_on_rectangle(layout_name, layer_name, rect_name, rectangle_name_field
     print(f"✅ Layout '{layout_name}' updated to rectangle '{rect_name}'")
 
 
-def export_layout_to_pdf(rect_name, type, layout, output_path, dpi=300):
+def export_layout_to_pdf(
+        rect_name: str,
+        type: str,
+        layout: QgsPrintLayout,
+        output_path: str,
+        dpi: int = 300,
+    ) -> None:
     """
-    Export a QgsPrintLayout to a PDF file, replacing any existing file with the same name.
-    
-    Parameters
-    ----------
-    rect_name : str
-        Name of the rectangle (used to name the PDF).
-    layout : QgsPrintLayout
-        The layout to export.
-    output_path : str
-        Folder where the PDF will be saved.
+    Exportiert ein Layout als ``<output_path>/<type>/<Blatt>_<type>.pdf`` (bzw.
+    ``<output_path>/<Blatt>.pdf`` ohne `type`); eine bestehende Datei wird ersetzt.
+
+    :param rect_name:   Name des Kartenblatts (für den Dateinamen)
+    :type rect_name:    str
+    :param type:        Kartentyp, z.B. "KdP", "IK", "GK"; auch Unterordner ("" = keiner)
+    :type type:         str
+    :param layout:      Layout
+    :type layout:       qgis.core.QgsPrintLayout
+    :param output_path: Ordner
+    :type output_path:  str
+    :param dpi:         Auflösung (Standard: 300)
+    :type dpi:          int
     """
     # Ensure folder exists
     if not os.path.exists(output_path):
@@ -384,9 +391,23 @@ def export_layout_to_pdf(rect_name, type, layout, output_path, dpi=300):
         print(f"❌ Failed to save layout '{layout.name()}'")
 
 
-def print_map_from_layout(layout, printer_name, paper_size=QPrinter.A3, orientation=QPrinter.Portrait):
-    """
-    Print a QgsPrintLayout to a specified printer.
+def print_map_from_layout(
+        layout: QgsPrintLayout,
+        printer_name: str,
+        paper_size: "QPrinter.PaperSize" = QPrinter.A3,
+        orientation: "QPrinter.Orientation" = QPrinter.Portrait,
+    ) -> None:
+    r"""
+    Druckt ein Layout auf einem Drucker.
+
+    :param layout:          Layout
+    :type layout:           qgis.core.QgsPrintLayout
+    :param printer_name:    Drucker, z.B. "\\SVRZUDC01\Xerox 8045 farbig (ZU 2. OG)"
+    :type printer_name:     str
+    :param paper_size:      Papierformat (Standard: A3)
+    :type paper_size:       QPrinter.PaperSize
+    :param orientation:     Ausrichtung (Standard: Hochformat)
+    :type orientation:      QPrinter.Orientation
     """
     printer = QPrinter()
     printer.setPrinterName(printer_name)
@@ -404,49 +425,63 @@ def print_map_from_layout(layout, printer_name, paper_size=QPrinter.A3, orientat
 
 
 def make_map(
-    rectangle_name,
-    type="",
-    orientation="adjust",
-    scale=1e4,
-    layout_name="Temp",
-    north_arrow_path=QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg", 
-    rectangle_name_field="Name",
-    layer_name="Kartenblaetter",
-    title="Karte",
-    dpi=200,
-    margin_mm=5,
-    open_map=True,
-    save_map=False,
-    output_path=os.getcwd(),
-    print_map=False,
-    printer_name=r"\\SVRZUDC01\Xerox 8045 farbig (ZU 2. OG)"
-):
+        rectangle_name: str,
+        type: str = "",
+        orientation: Literal["adjust", "portrait", "landscape"] = "adjust",
+        scale: float = 1e4,
+        layout_name: str = "Temp",
+        north_arrow_path: str = QgsApplication.svgPaths()[0] + "/arrows/NorthArrow_04.svg",
+        rectangle_name_field: str = "Name",
+        layer_name: str = "Kartenblaetter",
+        title: str = "Karte",
+        dpi: int = 200,
+        margin_mm: float = 5,
+        open_map: bool = True,
+        save_map: bool = False,
+        output_path: str = os.getcwd(),
+        print_map: bool = False,
+        printer_name: str = r"\\SVRZUDC01\Xerox 8045 farbig (ZU 2. OG)",
+    ) -> QgsPrintLayout:
     """
-    High-level helper to create a layout and place a rectangle extent on it.
+    Erstellt ein Kartenblatt in einem Aufruf: Rechteck holen, Layout erstellen, Karte
+    einpassen und optional öffnen, als PDF speichern und/oder drucken.
 
-    This function:
-    1. Retrieves rectangle geometry
-    2. Creates a layout
-    3. Fits the layout map frame to the rectangle
+    :param rectangle_name:          Name des Kartenblatts
+    :type rectangle_name:           str
+    :param type:                    Kartentyp für Dateiname/Unterordner, z.B. "KdP" (Standard: "")
+    :type type:                     str
+    :param orientation:             "adjust" (aus der Form des Rechtecks), "portrait" oder
+                                    "landscape" (Standard: "adjust")
+    :type orientation:              str
+    :param scale:                   Massstabszahl (Standard: 10000)
+    :type scale:                    float
+    :param layout_name:             Name des Layouts (Standard: "Temp")
+    :type layout_name:              str
+    :param north_arrow_path:        SVG des Nordpfeils (Standard: QGIS NorthArrow_04)
+    :type north_arrow_path:         str
+    :param rectangle_name_field:    Attribut mit den Namen (Standard: "Name")
+    :type rectangle_name_field:     str
+    :param layer_name:              Ebene mit den Kartenblättern (Standard: "Kartenblaetter")
+    :type layer_name:               str
+    :param title:                   Titel (Standard: "Karte")
+    :type title:                    str
+    :param dpi:                     Auflösung des PDFs (Standard: 200)
+    :type dpi:                      int
+    :param margin_mm:               Seitenrand in mm (Standard: 5)
+    :type margin_mm:                float
+    :param open_map:                Layout-Designer öffnen (Standard: True)
+    :type open_map:                 bool
+    :param save_map:                als PDF speichern (Standard: False)
+    :type save_map:                 bool
+    :param output_path:             Ordner für das PDF (Standard: aktueller Ordner)
+    :type output_path:              str
+    :param print_map:               drucken (Standard: False)
+    :type print_map:                bool
+    :param printer_name:            Drucker (Standard: Xerox 8045, 2. OG)
+    :type printer_name:             str
 
-    Parameters
-    ----------
-    rectangle_name : str
-        Name of the rectangle feature.
-    layout_name : str
-        Name of the layout to create.
-    orientation : str
-        "portrait" or "landscape".
-    scale : float
-        Map scale.
-    north_arrow_path : str
-        Path to north arrow image.
-    rectangle_name_field : str, optional
-        Field containing rectangle names.
-    layer_name : str, optional
-        Layer containing rectangles.
-    margin_mm : float, optional
-        Page margin.
+    :return:                        Layout
+    :rtype:                         qgis.core.QgsPrintLayout
     """
     # Get rectangle geometry
     rect_geom = get_rectangle_geometry(
@@ -500,23 +535,44 @@ def make_map(
 
     if print_map == True:
         # Print layout
-        print_map_from_layout(layout_name, printer_name)
+        print_map_from_layout(layout, printer_name)
+
+    return layout
 
 
 def print_screen(
-        center_x,
-        center_y,
-        scale,
-        page_width,
-        page_height,
-        OUTPUT_PATH,
-        visible_layers=None,
-        dpi=300,
-    ):
+        center_x: float,
+        center_y: float,
+        scale: float,
+        page_width: float,
+        page_height: float,
+        OUTPUT_PATH: str,
+        visible_layers: Optional[Sequence[str]] = None,
+        dpi: int = 300,
+    ) -> None:
+    """
+    Exportiert einen Kartenausschnitt ohne Rahmen um einen Mittelpunkt in einem bestimmten
+    Massstab als PDF oder Bild (Layout "Auto Map", wird jedes Mal ersetzt).
 
-    # -----------------------------
-    # Set visible layers
-    # -----------------------------
+    :param center_x:        Ostwert des Mittelpunkts
+    :type center_x:         float
+    :param center_y:        Nordwert des Mittelpunkts
+    :type center_y:         float
+    :param scale:           Massstabszahl
+    :type scale:            float
+    :param page_width:      Seitenbreite in mm
+    :type page_width:       float
+    :param page_height:     Seitenhöhe in mm
+    :type page_height:      float
+    :param OUTPUT_PATH:     Datei: .pdf, .png, .jpg oder .jpeg
+    :type OUTPUT_PATH:      str
+    :param visible_layers:  sichtbare Ebenen, alle anderen werden ausgeblendet (Standard: unverändert)
+    :type visible_layers:   list of str
+    :param dpi:             Auflösung (Standard: 300)
+    :type dpi:              int
+
+    :raises ValueError:     bei nicht unterstütztem Dateiformat
+    """
     if visible_layers is not None:
         set_visible_layers(visible_layers)
 
@@ -609,17 +665,14 @@ def print_screen(
     # -----------------------------
     exporter = QgsLayoutExporter(layout)
 
-    exporter.dpi = dpi  # Set the DPI for the export
     if OUTPUT_PATH.lower().endswith(".pdf"):
-        exporter.exportToPdf(
-            OUTPUT_PATH,
-            QgsLayoutExporter.PdfExportSettings()
-        )
-    elif OUTPUT_PATH.lower().endswith(".png") or OUTPUT_PATH.lower().endswith(".jpg") or OUTPUT_PATH.lower().endswith(".jpeg"):
-        exporter.exportToImage(
-            OUTPUT_PATH,
-            QgsLayoutExporter.ImageExportSettings()
-        )
+        pdf_settings = QgsLayoutExporter.PdfExportSettings()
+        pdf_settings.dpi = dpi
+        exporter.exportToPdf(OUTPUT_PATH, pdf_settings)
+    elif OUTPUT_PATH.lower().endswith((".png", ".jpg", ".jpeg")):
+        image_settings = QgsLayoutExporter.ImageExportSettings()
+        image_settings.dpi = dpi
+        exporter.exportToImage(OUTPUT_PATH, image_settings)
     else:
         raise ValueError("Unsupported output format. Please use .pdf, .png, .jpg, or .jpeg.")
 

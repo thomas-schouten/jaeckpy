@@ -1,9 +1,9 @@
 """
-Digital terrain analysis: slope/aspect derivation, downslope walks along the aspect,
-bridging of terrace-broken steep areas.
+Geländeanalyse: Neigung/Exposition aus dem Höhenmodell, Wege hangabwärts entlang der
+Exposition, Überbrücken von Terrassen in steilen Flächen.
 
-All functions take a ``TerrainContext`` (a ``jaeckpy.geo.raster.GridContext`` plus the
-DTM/slope/aspect bands), built with :func:`build_terrain_context`.
+Die Funktionen verwenden einen ``TerrainContext`` (Rasterangaben plus Höhenmodell,
+Neigung und Exposition), erstellt mit :func:`build_terrain_context`.
 """
 
 # Standard libraries
@@ -43,31 +43,30 @@ DIR_COL = np.array([DIRECTIONS[i][1] for i in range(8)], dtype=np.int8)
 @dataclass
 class TerrainContext(GridContext):
     """
-    Class that holds a GridContext plus the three working terrain rasters. Because it is a
-    GridContext, every ``jaeckpy.geo.raster`` function takes it unchanged; only functions that
-    read elevation or aspect need the extra fields.
+    Rasterangaben (``GridContext``) plus die drei Geländeraster. Alle Funktionen aus
+    ``jaeckpy.geo.raster`` akzeptieren ihn ebenfalls.
 
-    :param dtm_ds:              open DTM dataset (kept alive so the bands stay valid)
+    :param dtm_ds:              geöffnetes Höhenmodell
     :type dtm_ds:               osgeo.gdal.Dataset
-    :param slope_ds:            open slope dataset
+    :param slope_ds:            geöffnete Neigung
     :type slope_ds:             osgeo.gdal.Dataset
-    :param aspect_ds:           open aspect dataset
+    :param aspect_ds:           geöffnete Exposition
     :type aspect_ds:            osgeo.gdal.Dataset
-    :param dtm_band:            DTM band
+    :param dtm_band:            Band Höhenmodell
     :type dtm_band:             osgeo.gdal.Band
-    :param slope_band:          slope band
+    :param slope_band:          Band Neigung
     :type slope_band:           osgeo.gdal.Band
-    :param aspect_band:         aspect band
+    :param aspect_band:         Band Exposition
     :type aspect_band:          osgeo.gdal.Band
-    :param dtm_nodata:          DTM nodata value
+    :param dtm_nodata:          NoData Höhenmodell
     :type dtm_nodata:           float
-    :param slope_nodata:        slope nodata value
+    :param slope_nodata:        NoData Neigung
     :type slope_nodata:         float
-    :param aspect_nodata:       aspect nodata value
+    :param aspect_nodata:       NoData Exposition
     :type aspect_nodata:        float
-    :param global_max_steps:    maximum walk length in pixels
+    :param global_max_steps:    maximale Weglänge in Pixel
     :type global_max_steps:     int
-    :param margin:              tile halo in rows (global_max_steps + 1)
+    :param margin:              Kachel-Überlappung in Zeilen
     :type margin:               int
     """
     dtm_ds: Any
@@ -91,25 +90,24 @@ def build_terrain_context(
         max_strip_distance_m: float,
     ) -> TerrainContext:
     """
-    Function to open the three working rasters, check that they share a grid, and derive every
-    shared quantity the pipeline steps rely on. The open datasets are kept inside the returned
-    context so the bands stay valid for the whole run.
+    Öffnet Höhenmodell, Neigung und Exposition, prüft, dass sie dasselbe Pixelraster haben,
+    und berechnet die gemeinsamen Angaben.
 
-    :param dtm_path:                DTM raster
+    :param dtm_path:                Höhenmodell
     :type dtm_path:                 str
-    :param slope_path:              slope raster (degrees)
+    :param slope_path:              Neigung (Grad)
     :type slope_path:               str
-    :param aspect_path:             aspect raster (degrees, 0 = N)
+    :param aspect_path:             Exposition (Grad, 0 = N)
     :type aspect_path:              str
-    :param tile_rows:               rows per processing tile
+    :param tile_rows:               Zeilen pro Kachel
     :type tile_rows:                int
-    :param max_strip_distance_m:    longest downslope walk in m; sets the tile halo
+    :param max_strip_distance_m:    längster Weg hangabwärts in m (bestimmt die Überlappung)
     :type max_strip_distance_m:     float
 
-    :return:                        terrain context
+    :return:                        Geländeangaben
     :rtype:                         TerrainContext
 
-    :raises RuntimeError:           if the rasters are not aligned
+    :raises RuntimeError:           wenn die Raster nicht übereinstimmen
     """
     dtm_ds = gdal.Open(dtm_path)
     slope_ds = gdal.Open(slope_path)
@@ -156,19 +154,19 @@ def derive_from_dtm(
         computeEdges: bool = False,
     ) -> None:
     """
-    Function to derive a raster from a DTM with ``gdal.DEMProcessing`` and save it to `out_path`.
-    An existing output file is overwritten.
+    Berechnet ein abgeleitetes Raster aus dem Höhenmodell (``gdal.DEMProcessing``).
+    Eine bestehende Ausgabedatei wird überschrieben.
 
-    :param dtm_path:        input DTM
+    :param dtm_path:        Höhenmodell
     :type dtm_path:         str
-    :param out_path:        output raster
+    :param out_path:        Ausgaberaster
     :type out_path:         str
-    :param processing:      "slope", "aspect", "hillshade", "roughness", ...
+    :param processing:      "slope" (Neigung), "aspect" (Exposition), "hillshade", "roughness", ...
     :type processing:       str
-    :param computeEdges:    whether to compute values at the raster edges (default: False)
+    :param computeEdges:    auch am Rasterrand rechnen (Standard: False)
     :type computeEdges:     bool
 
-    :raises RuntimeError:   if gdal.DEMProcessing fails
+    :raises RuntimeError:   wenn die Berechnung fehlschlägt
     """
     if os.path.exists(out_path):
         os.remove(out_path)
@@ -186,18 +184,17 @@ def mask_derived_by_dtm(
         dilate_border: bool = True,
     ) -> None:
     """
-    Function to set a slope/aspect raster to nodata wherever the DTM is invalid, so the two share
-    one nodata footprint. Naming wrapper around ``jaeckpy.geo.raster.mask_raster_by_reference``.
+    Setzt Neigung/Exposition überall dort auf NoData, wo das Höhenmodell ungültig ist.
 
-    :param derived_path:    slope/aspect raster to modify in place
+    :param derived_path:    Neigungs- oder Expositionsraster (wird geändert)
     :type derived_path:     str
-    :param dtm_path:        DTM
+    :param dtm_path:        Höhenmodell
     :type dtm_path:         str
-    :param out_nodata:      nodata value (default: -9999.0)
+    :param out_nodata:      NoData-Wert (Standard: -9999.0)
     :type out_nodata:       float
-    :param tile_rows:       rows processed per block (default: 1024)
+    :param tile_rows:       Zeilen pro Block (Standard: 1024)
     :type tile_rows:        int
-    :param dilate_border:   grow the invalid area by one pixel (default: True)
+    :param dilate_border:   ungültigen Bereich um ein Pixel vergrössern (Standard: True)
     :type dilate_border:    bool
     """
     return mask_raster_by_reference(derived_path, dtm_path, out_nodata=out_nodata,
@@ -209,13 +206,13 @@ def mask_derived_by_dtm(
 # ----------------------------------------------------------------------
 def aspect_to_direction_index(aspect_deg_array: np.ndarray) -> np.ndarray:
     """
-    Function to convert aspect in degrees to the nearest of the 8 directions in ``DIRECTIONS``.
+    Rundet die Exposition auf eine der 8 Richtungen in ``DIRECTIONS`` (0 = N, im Uhrzeigersinn).
 
-    :param aspect_deg_array:    aspect in degrees (0 = N, clockwise)
+    :param aspect_deg_array:    Exposition in Grad
     :type aspect_deg_array:     numpy.ndarray
 
-    :return:                    direction indices 0-7
-    :rtype:                     numpy.ndarray of int8
+    :return:                    Richtungen 0-7
+    :rtype:                     numpy.ndarray
     """
     return (np.round(aspect_deg_array / 45.0).astype(np.int32) % 8).astype(np.int8)
 
@@ -227,19 +224,18 @@ def shift_array(
         fill_value: Any = False,
     ) -> np.ndarray:
     """
-    Function to shift a 2D array by (d_row, d_col) using slicing only (no index arrays, so it
-    stays cheap regardless of tile size).
+    Verschiebt ein 2D-Array um (d_row, d_col).
 
-    :param arr:         2D array
+    :param arr:         Array
     :type arr:          numpy.ndarray
-    :param d_row:       row shift
+    :param d_row:       Verschiebung in Zeilen
     :type d_row:        int
-    :param d_col:       column shift
+    :param d_col:       Verschiebung in Spalten
     :type d_col:        int
-    :param fill_value:  value for cells shifted in from outside (default: False)
+    :param fill_value:  Wert für hereingeschobene Zellen (Standard: False)
     :type fill_value:   Any
 
-    :return:            shifted array
+    :return:            verschobenes Array
     :rtype:             numpy.ndarray
     """
     out = np.full_like(arr, fill_value)
@@ -259,16 +255,15 @@ def neighbour_in_own_direction(
         direction_indices: np.ndarray,
     ) -> np.ndarray:
     """
-    Function to look up a boolean mask at each pixel's own downslope neighbour, using 8 cheap
-    array shifts instead of full-tile index arrays.
+    Liest eine Maske beim Nachbarpixel in der jeweils eigenen Hangrichtung jedes Pixels.
 
-    :param value_mask:          boolean mask
+    :param value_mask:          Maske
     :type value_mask:           numpy.ndarray
-    :param direction_indices:   direction index per pixel (see :func:`aspect_to_direction_index`)
+    :param direction_indices:   Richtung pro Pixel (siehe :func:`aspect_to_direction_index`)
     :type direction_indices:    numpy.ndarray
 
-    :return:                    mask value of each pixel's neighbour in its own direction
-    :rtype:                     numpy.ndarray of bool
+    :return:                    Maskenwert des Nachbarn hangabwärts
+    :rtype:                     numpy.ndarray
     """
     result = np.zeros(value_mask.shape, dtype=bool)
     for d in range(8):
@@ -293,45 +288,40 @@ def walk_downslope(
         direction_grid: Optional[np.ndarray] = None,
     ) -> None:
     """
-    Function to step outward from (start_rows, start_cols) one pixel at a time along each walk's
-    own direction, for up to `max_steps` steps. A walk stops by itself when it would leave the
-    tile or step uphill (or onto nodata elevation).
+    Geht von Startpixeln aus Schritt für Schritt hangabwärts, höchstens `max_steps` Schritte.
+    Ein Weg endet, wenn er die Kachel verlässt, ansteigt oder auf NoData trifft.
 
-    ``on_advance(step, idx, next_rows, next_cols, next_elev)`` is called once per step with the
-    walks that advanced (`idx` are positions in the start arrays). It applies its own side
-    effects (write to an output mask, record history, ...) and returns a boolean mask aligned
-    with `idx` marking walks that should stop after this step (e.g. reached a target or used up
-    a per-walk budget), or None.
+    Nach jedem Schritt wird ``on_advance(step, idx, next_rows, next_cols, next_elev)`` mit den
+    Wegen aufgerufen, die weitergekommen sind. Die Funktion schreibt ihre Resultate selbst
+    (z.B. in eine Maske) und gibt eine Maske der Wege zurück, die danach enden sollen (oder None).
 
-    Steering: with `direction_grid` None each walk keeps its start direction, so its path is a
-    straight ray in one of the 8 compass directions (fine over short distances). Pass a full-tile
-    grid of direction indices to re-read the direction at every cell entered, so the path follows
-    the terrain around spurs (about 1.5x the cost per step).
+    Ohne `direction_grid` behält jeder Weg seine Startrichtung (gerade Linie). Mit
+    `direction_grid` wird die Richtung in jedem Pixel neu gelesen, der Weg folgt dann dem Gelände.
 
-    :param start_rows:          start rows (tile coordinates)
-    :type start_rows:           numpy.ndarray of int
-    :param start_cols:          start columns
-    :type start_cols:           numpy.ndarray of int
-    :param direction_indices:   direction index per walk
-    :type direction_indices:    numpy.ndarray of int
-    :param dtm_tile:            elevations of the tile (NaN = nodata)
+    :param start_rows:          Startzeilen
+    :type start_rows:           numpy.ndarray
+    :param start_cols:          Startspalten
+    :type start_cols:           numpy.ndarray
+    :param direction_indices:   Richtung pro Weg
+    :type direction_indices:    numpy.ndarray
+    :param dtm_tile:            Höhen der Kachel (NaN = NoData)
     :type dtm_tile:             numpy.ndarray
-    :param tile_y_size:         tile height in rows
+    :param tile_y_size:         Zeilen der Kachel
     :type tile_y_size:          int
-    :param x_size:              tile width in columns
+    :param x_size:              Spalten der Kachel
     :type x_size:               int
-    :param max_steps:           maximum number of steps
+    :param max_steps:           maximale Anzahl Schritte
     :type max_steps:            int
-    :param on_advance:          callback, see above
+    :param on_advance:          Funktion pro Schritt (siehe oben)
     :type on_advance:           Callable
-    :param initial_active:      which walks start active (default: None, all)
-    :type initial_active:       numpy.ndarray of bool
-    :param climb_tolerance_m:   allowed rise above the lowest elevation the walk has reached, so
-                                walks can cross small obstacles; 0 stops at any rise (default: 0.0)
+    :param initial_active:      aktive Wege zu Beginn (Standard: alle)
+    :type initial_active:       numpy.ndarray
+    :param climb_tolerance_m:   erlaubter Anstieg über den tiefsten bisher erreichten Punkt, um
+                                kleine Hindernisse zu überwinden; 0 = jeder Anstieg beendet den Weg
+                                (Standard: 0.0)
     :type climb_tolerance_m:    float
-    :param direction_grid:      full-tile direction indices for terrain-following walks
-                                (default: None, straight rays)
-    :type direction_grid:       numpy.ndarray of int
+    :param direction_grid:      Richtung pro Pixel für geländefolgende Wege (Standard: None)
+    :type direction_grid:       numpy.ndarray
     """
     if direction_grid is not None:
         direction_indices = direction_indices.copy()   # updated in place below
@@ -391,20 +381,20 @@ def polygon_downslope_length_m(
         ctx: Any,
     ) -> Optional[float]:
     """
-    Function to measure how far a polygon extends along its mean downslope direction: the
-    circular-mean aspect of its pixels, and the span of its vertices projected onto that direction.
+    Misst die Länge eines Polygons in seiner mittleren Hangrichtung (mittlere Exposition der
+    Pixel; Ausdehnung der Stützpunkte in dieser Richtung).
 
-    :param geom:                polygon
-    :type geom:                 shapely.geometry.base.BaseGeometry
-    :param aspect_band:         aspect band
-    :type aspect_band:          osgeo.gdal.Band
-    :param nodata:              aspect nodata value
-    :type nodata:               float
-    :param ctx:                 grid or terrain context
-    :type ctx:                  jaeckpy.geo.raster.GridContext
+    :param geom:        Polygon
+    :type geom:         shapely.geometry.base.BaseGeometry
+    :param aspect_band: Band Exposition
+    :type aspect_band:  osgeo.gdal.Band
+    :param nodata:      NoData der Exposition
+    :type nodata:       float
+    :param ctx:         Raster- oder Geländeangaben
+    :type ctx:          jaeckpy.geo.raster.GridContext
 
-    :return:                    downslope length in m, or None without valid aspect pixels
-    :rtype:                     float
+    :return:            Länge in m, oder None ohne gültige Pixel
+    :rtype:             float
     """
     vals = polygon_zonal_values(geom, aspect_band, nodata, ctx)
     if vals is None:
@@ -434,22 +424,22 @@ def bridge_steep_mask(
         ctx: TerrainContext,
     ) -> Tuple[int, int]:
     """
-    Function to reconnect terrace-broken slopes across small downslope gaps: from every steep
-    pixel whose downslope neighbour is not steep, walk downslope up to `bridge_distance_m`; if a
-    steep pixel is reached again within that distance, every crossed pixel becomes a bridge.
+    Verbindet steile Flächen, die durch Terrassen unterbrochen sind: von jedem steilen Pixel
+    am unteren Rand wird bis `bridge_distance_m` hangabwärts gegangen; wird wieder eine steile
+    Fläche erreicht, werden alle überquerten Pixel als Brücke markiert.
 
-    :param input_mask_path:     binary steep-area mask
+    :param input_mask_path:     0/1-Maske der steilen Flächen
     :type input_mask_path:      str
-    :param output_mask_path:    output mask (steep + bridges)
+    :param output_mask_path:    Ausgabemaske (steil + Brücken)
     :type output_mask_path:     str
-    :param length_tif_path:     output raster with the bridge length in m per bridge pixel
+    :param length_tif_path:     Ausgaberaster mit der Brückenlänge in m
     :type length_tif_path:      str
-    :param bridge_distance_m:   longest gap to bridge in m
+    :param bridge_distance_m:   längste zu überbrückende Distanz in m
     :type bridge_distance_m:    float
-    :param ctx:                 terrain context
+    :param ctx:                 Geländeangaben
     :type ctx:                  TerrainContext
 
-    :return:                    number of steep pixels and number of bridge pixels
+    :return:                    Anzahl steile Pixel und Anzahl Brückenpixel
     :rtype:                     tuple of int
     """
     from tqdm import tqdm

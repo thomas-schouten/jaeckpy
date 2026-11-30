@@ -1,7 +1,7 @@
 """
-GWData: groundwater monitoring data (hand measurements, loggers), pump tests and plots.
+GWData: Grundwassermessungen (Handmessungen, Logger), Pumpversuche und Grafiken.
 
-Typical use::
+Beispiel::
 
     import jaeckpy as jp
 

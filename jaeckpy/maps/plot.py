@@ -1,3 +1,7 @@
+"""
+Massstäbliche Karten mit WMS-Hintergrund, Isohypsen und beschrifteten Messpunkten.
+"""
+
 # Standard libraries
 import warnings
 from pathlib import Path
@@ -44,15 +48,15 @@ def extent_from_points(
         pad: Pad = DEFAULT_PAD,
     ) -> Extent:
     """
-    Function to get a map extent around a set of points.
+    Berechnet einen Kartenausschnitt um Messpunkte.
 
-    :param points:      points table with columns x, y
+    :param points:      Punkttabelle mit x, y
     :type points:       pandas.DataFrame
-    :param pad:         margin in m, either one value for all sides or (left, right, bottom, top)
-                        (default: (15, 60, 15, 25))
+    :param pad:         Rand in m, ein Wert oder (links, rechts, unten, oben)
+                        (Standard: (15, 60, 15, 25), Platz für Beschriftungen)
     :type pad:          float, tuple of float
 
-    :return:            extent (xmin, xmax, ymin, ymax)
+    :return:            Ausschnitt (xmin, xmax, ymin, ymax)
     :rtype:             tuple of float
     """
     if isinstance(pad, (int, float)):
@@ -68,12 +72,12 @@ def extent_from_points(
 
 def default_label(row: _pandas.Series) -> str:
     """
-    Function to make a point label "name / z m ü.M. / date" from whatever columns exist.
+    Beschriftung eines Messpunkts: Name / Kote m ü.M. / Datum (soweit vorhanden).
 
-    :param row:     row of a points table
+    :param row:     Zeile der Punkttabelle
     :type row:      pandas.Series
 
-    :return:        label text
+    :return:        Beschriftung
     :rtype:         str
     """
     parts = []
@@ -88,21 +92,20 @@ def default_label(row: _pandas.Series) -> str:
 
 class MapPlot:
     """
-    Class to make a map at a true scale (1:scale when printed at 100 %) with WMS
-    backgrounds, isohypses and labelled points. All drawing methods return the
-    matplotlib artist they create; the figure and axes are available as
-    ``map.fig`` and ``map.ax`` for anything else.
+    Massstäbliche Karte (1:scale beim Ausdruck in 100 %) mit WMS-Hintergründen,
+    Isohypsen und beschrifteten Messpunkten. Alle Zeichen-Methoden geben das erzeugte
+    matplotlib-Objekt zurück; Figur und Achse sind als ``map.fig`` und ``map.ax`` verfügbar.
 
-    :param extent:      map extent (xmin, xmax, ymin, ymax) in m (LV95)
+    :param extent:      Ausschnitt (xmin, xmax, ymin, ymax) in m (LV95)
     :type extent:       tuple of float
-    :param scale:       map scale denominator, e.g. 2500 for 1:2500 (default: 2500)
+    :param scale:       Massstabszahl, z.B. 2500 für 1:2500 (Standard: 2500)
     :type scale:        int
-    :param margins:     margins around the map on the sheet in mm: left, right, bottom, top
-                        (default: (25, 10, 20, 15))
+    :param margins:     Ränder um die Karte auf dem Blatt in mm: links, rechts, unten, oben
+                        (Standard: (25, 10, 20, 15))
     :type margins:      tuple of float
-    :param title:       title at the top of the sheet (default: None)
+    :param title:       Titel oben auf dem Blatt (Standard: None)
     :type title:        str
-    :param verbose:     whether to print the paper size (default: True)
+    :param verbose:     Papiergrösse ausgeben (Standard: True)
     :type verbose:      bool
     """
     def __init__(
@@ -156,17 +159,16 @@ class MapPlot:
             **kwargs: Any,
         ) -> "MapPlot":
         """
-        Function to create a map around a set of points.
+        Erstellt eine Karte um Messpunkte.
 
-        :param points:  points table with columns x, y
+        :param points:  Punkttabelle mit x, y
         :type points:   pandas.DataFrame
-        :param pad:     margin around the points in m, one value or (left, right, bottom, top)
-                        (default: (15, 60, 15, 25))
+        :param pad:     Rand in m, ein Wert oder (links, rechts, unten, oben)
         :type pad:      float, tuple of float
-        :param kwargs:  keyword arguments for :class:`MapPlot` (scale, margins, title, ...)
+        :param kwargs:  weitere Argumente für :class:`MapPlot` (scale, margins, title, ...)
         :type kwargs:   Any
 
-        :return:        map
+        :return:        Karte
         :rtype:         MapPlot
         """
         return cls(extent_from_points(points, pad), **kwargs)
@@ -182,17 +184,17 @@ class MapPlot:
             **changes: Any,
         ) -> AxesImage:
         """
-        Function to draw a WMS background.
+        Zeichnet einen WMS-Hintergrund.
 
-        :param background:  name of a preset in ``jaeckpy.Maps.BACKGROUNDS`` ("cadastral", "gw_zh",
-                            "gw_zh_isohypsen", "orthophoto", "lk25") or a `Background` (default: "cadastral")
+        :param background:  Vorlage ("cadastral", "gw_zh", "gw_zh_isohypsen", "orthophoto", "lk25")
+                            oder ein `Background` (Standard: "cadastral")
         :type background:   str, jaeckpy.Maps.Background
-        :param dpi:         resolution of the background on paper (default: 200)
+        :param dpi:         Auflösung des Hintergrunds auf dem Papier (Standard: 200)
         :type dpi:          int
-        :param changes:     fields of the background to change, e.g. ``alpha=0.3``, ``layers=[...]``
+        :param changes:     Felder der Vorlage ändern, z.B. ``alpha=0.3``, ``layers=[...]``
         :type changes:      Any
 
-        :return:            image object
+        :return:            Bild-Objekt
         :rtype:             matplotlib.image.AxesImage
         """
         bg = wms.get_background(background, **changes)
@@ -224,17 +226,17 @@ class MapPlot:
             skip_errors: bool = True,
         ) -> List[AxesImage]:
         """
-        Function to draw several WMS backgrounds in order.
+        Zeichnet mehrere WMS-Hintergründe nacheinander.
 
-        :param backgrounds: preset names or `Background` objects (default: ("cadastral", "gw_zh"))
-        :type backgrounds:  list of str, jaeckpy.Maps.Background
-        :param dpi:         resolution of the backgrounds on paper (default: 200)
+        :param backgrounds: Vorlagen oder `Background`-Objekte (Standard: ("cadastral", "gw_zh"))
+        :type backgrounds:  list of str
+        :param dpi:         Auflösung auf dem Papier (Standard: 200)
         :type dpi:          int
-        :param skip_errors: skip a background with a warning if it cannot be loaded, e.g. without
-                            network access (default: True)
+        :param skip_errors: nicht ladbare Hintergründe mit Warnung überspringen, z.B. ohne
+                            Internet (Standard: True)
         :type skip_errors:  bool
 
-        :return:            image objects
+        :return:            Bild-Objekte
         :rtype:             list of matplotlib.image.AxesImage
         """
         artists = []
@@ -267,32 +269,32 @@ class MapPlot:
             zorder: float = 2,
         ) -> QuadContourSet:
         """
-        Function to draw contour lines (isohypses) of a surface over the map.
+        Zeichnet Isohypsen einer Fläche über den Kartenausschnitt.
 
-        :param surface:         fitted surface
+        :param surface:         Fläche
         :type surface:          jaeckpy.Maps.Surface
-        :param interval:        contour spacing in m, ignored if `levels` is given (default: 1.0)
+        :param interval:        Äquidistanz in m, wird bei `levels` ignoriert (Standard: 1.0)
         :type interval:         float
-        :param levels:          explicit contour levels (default: None)
+        :param levels:          bestimmte Koten (Standard: None)
         :type levels:           list of float
-        :param color:           line colour (default: "b")
+        :param color:           Linienfarbe (Standard: "b")
         :type color:            str
-        :param linewidth:       line width (default: 1.5)
+        :param linewidth:       Linienbreite (Standard: 1.5)
         :type linewidth:        float
-        :param linestyle:       line style (default: "-")
+        :param linestyle:       Linienart, z.B. "-" oder "--" (Standard: "-")
         :type linestyle:        str
-        :param label_format:    format of the contour labels; None for no labels (default: "%.1f")
+        :param label_format:    Format der Beschriftung; None = keine (Standard: "%.1f")
         :type label_format:     str
-        :param fontsize:        font size of the contour labels (default: 8)
+        :param fontsize:        Schriftgrösse der Beschriftung (Standard: 8)
         :type fontsize:         float
-        :param n_grid:          grid resolution per axis for evaluating the surface (default: 200)
+        :param n_grid:          Rasterpunkte pro Achse (Standard: 200)
         :type n_grid:           int
-        :param legend_label:    legend entry; None for no entry (default: "Isohypse [m ü.M.]")
+        :param legend_label:    Legendeneintrag; None = keiner (Standard: "Isohypse [m ü.M.]")
         :type legend_label:     str
-        :param zorder:          drawing order (default: 2)
+        :param zorder:          Zeichenreihenfolge (Standard: 2)
         :type zorder:           float
 
-        :return:                contour set
+        :return:                Isohypsen
         :rtype:                 matplotlib.contour.QuadContourSet
         """
         xmin, xmax, ymin, ymax = self.extent
@@ -340,29 +342,29 @@ class MapPlot:
             zorder: float = 3,
         ) -> PathCollection:
         """
-        Function to draw measuring points with text labels.
+        Zeichnet Messpunkte mit Beschriftung.
 
-        :param points:          points table with columns x, y (+ z, label, date)
+        :param points:          Punkttabelle mit x, y (+ z, label, date)
         :type points:           pandas.DataFrame
-        :param label:           function row -> text, a column name, or None for no labels
-                                (default: name, z and date)
+        :param label:           Funktion Zeile -> Text, Spaltenname, oder None für keine Beschriftung
+                                (Standard: Name, Kote, Datum)
         :type label:            Callable, str
-        :param color:           marker colour (default: "k")
+        :param color:           Farbe (Standard: "k")
         :type color:            str
-        :param size:            marker size in points² (default: 12)
+        :param size:            Punktgrösse (Standard: 12)
         :type size:             float
-        :param fontsize:        label font size (default: 8)
+        :param fontsize:        Schriftgrösse (Standard: 8)
         :type fontsize:         float
-        :param offset:          label offset from the point in points (default: (5, 5))
+        :param offset:          Abstand der Beschriftung zum Punkt in pt (Standard: (5, 5))
         :type offset:           tuple of float
-        :param box:             whether to draw the labels on a white box (default: True)
+        :param box:             Beschriftung auf weissem Kästchen (Standard: True)
         :type box:              bool
-        :param legend_label:    legend entry; None for no entry (default: "Messpunkt")
+        :param legend_label:    Legendeneintrag; None = keiner (Standard: "Messpunkt")
         :type legend_label:     str
-        :param zorder:          drawing order (default: 3)
+        :param zorder:          Zeichenreihenfolge (Standard: 3)
         :type zorder:           float
 
-        :return:                scatter object
+        :return:                Punkte
         :rtype:                 matplotlib.collections.PathCollection
         """
         scatter = self.ax.scatter(points["x"], points["y"], c=color, s=size, zorder=zorder)
@@ -402,18 +404,18 @@ class MapPlot:
             attribution: bool = True,
         ) -> Legend:
         """
-        Function to add a legend with everything drawn by this map, and the data sources.
+        Fügt die Legende (alles, was auf dieser Karte gezeichnet wurde) und die Quellenangaben hinzu.
 
-        :param extra_handles:   additional legend handles (default: ())
+        :param extra_handles:   zusätzliche Legendeneinträge (Standard: keine)
         :type extra_handles:    list of matplotlib.lines.Line2D
-        :param loc:             legend location (default: "upper right")
+        :param loc:             Position (Standard: "upper right")
         :type loc:              str
-        :param fontsize:        font size (default: 8)
+        :param fontsize:        Schriftgrösse (Standard: 8)
         :type fontsize:         float
-        :param attribution:     whether to print the background sources in the lower right corner (default: True)
+        :param attribution:     Quellen der Hintergründe unten rechts angeben (Standard: True)
         :type attribution:      bool
 
-        :return:                legend object
+        :return:                Legende
         :rtype:                 matplotlib.legend.Legend
         """
         legend = self.ax.legend(
@@ -442,16 +444,16 @@ class MapPlot:
             fontsize: float = 7,
         ) -> _plt.Text:
         """
-        Function to write the scale (or any text) in a corner of the map.
+        Schreibt den Massstab (oder einen anderen Text) in eine Ecke der Karte.
 
-        :param text:        text (default: None, "1:<scale>")
+        :param text:        Text (Standard: "1:<scale>")
         :type text:         str
-        :param loc:         corner (default: "lower left")
+        :param loc:         Ecke (Standard: "lower left")
         :type loc:          str
-        :param fontsize:    font size (default: 7)
+        :param fontsize:    Schriftgrösse (Standard: 7)
         :type fontsize:     float
 
-        :return:            text object
+        :return:            Text-Objekt
         :rtype:             matplotlib.text.Text
         """
         return self._corner_text(text or f"1:{self.scale}", loc, fontsize=fontsize)
@@ -462,14 +464,14 @@ class MapPlot:
             fontsize: float = 9,
         ) -> _plt.Text:
         """
-        Function to write a title at the top of the sheet, clear of the point labels.
+        Schreibt einen Titel oben auf das Blatt, ausserhalb der Beschriftungen.
 
-        :param title:       title
+        :param title:       Titel
         :type title:        str
-        :param fontsize:    font size (default: 9)
+        :param fontsize:    Schriftgrösse (Standard: 9)
         :type fontsize:     float
 
-        :return:            text object
+        :return:            Text-Objekt
         :rtype:             matplotlib.text.Text
         """
         return self.fig.text(
@@ -491,18 +493,18 @@ class MapPlot:
             **savefig_kwargs: Any,
         ) -> Path:
         """
-        Function to save the map at its true scale. PDF and SVG keep vectors and SVG text
-        stays editable. Print at 100 % / "actual size".
+        Speichert die Karte massstäblich. PDF und SVG bleiben Vektorgrafiken (in SVG ist der Text
+        bearbeitbar). Beim Drucken "Tatsächliche Grösse" / 100 % wählen.
 
-        :param path:            output file (.pdf, .svg, .png, ...)
+        :param path:            Datei (.pdf, .svg, .png, ...)
         :type path:             str, pathlib.Path
-        :param verbose:         whether to print the paper size (default: True)
+        :param verbose:         Papiergrösse ausgeben (Standard: True)
         :type verbose:          bool
-        :param savefig_kwargs:  keyword arguments for matplotlib's savefig (except bbox_inches,
-                                which would change the scale)
+        :param savefig_kwargs:  weitere Argumente für savefig (ausser bbox_inches, das den
+                                Massstab verändern würde)
         :type savefig_kwargs:   Any
 
-        :return:                path of the saved file
+        :return:                Pfad der Datei
         :rtype:                 pathlib.Path
         """
         if savefig_kwargs.pop("bbox_inches", None) is not None:
@@ -560,37 +562,38 @@ def isohypsen_map(
         **rbf_kwargs: Any,
     ) -> Tuple[MapPlot, Optional[Surface]]:
     """
-    Function to make a complete map in one call: backgrounds, isohypses, points, legend and scale.
+    Zeichnet eine vollständige Karte in einem Aufruf: Hintergründe, Isohypsen, Messpunkte,
+    Legende und Massstab.
 
-    :param points:          points table (output of ``load_points`` / ``prepare_points``)
+    :param points:          Punkttabelle (aus ``load_points`` / ``prepare_points``)
     :type points:           pandas.DataFrame
-    :param surface:         an already fitted surface; if None it is fitted with `method` (default: None)
+    :param surface:         bereits berechnete Fläche; sonst wird sie mit `method` berechnet
+                            (Standard: None)
     :type surface:          jaeckpy.Maps.Surface
-    :param method:          "rbf", "plane", or None to draw the points only (default: "rbf")
+    :param method:          "rbf", "plane", oder None für nur die Punkte (Standard: "rbf")
     :type method:           str
-    :param scale:           map scale denominator (default: 2500)
+    :param scale:           Massstabszahl (Standard: 2500)
     :type scale:            int
-    :param pad:             margin around the points in m, one value or (left, right, bottom, top)
-                            (default: (15, 60, 15, 25))
+    :param pad:             Rand um die Punkte in m (Standard: Platz für Beschriftungen)
     :type pad:              float, tuple of float
-    :param extent:          explicit map extent (xmin, xmax, ymin, ymax); overrides `pad` (default: None)
+    :param extent:          fester Ausschnitt (xmin, xmax, ymin, ymax); ersetzt `pad` (Standard: None)
     :type extent:           tuple of float
-    :param backgrounds:     WMS backgrounds, drawn in order (default: ("cadastral", "gw_zh"))
-    :type backgrounds:      list of str, jaeckpy.Maps.Background
-    :param interval:        isohypse spacing in m (default: 1.0)
+    :param backgrounds:     Hintergründe, in dieser Reihenfolge (Standard: ("cadastral", "gw_zh"))
+    :type backgrounds:      list of str
+    :param interval:        Äquidistanz in m (Standard: 1.0)
     :type interval:         float
-    :param title:           title at the top of the sheet (default: None)
+    :param title:           Titel (Standard: None)
     :type title:            str
-    :param save:            file to save to (default: None)
+    :param save:            Datei zum Speichern (Standard: None)
     :type save:             str, pathlib.Path
-    :param isohypse_kwargs: keyword arguments for :meth:`MapPlot.plot_isohypses` (default: None)
+    :param isohypse_kwargs: Argumente für :meth:`MapPlot.plot_isohypses` (Standard: None)
     :type isohypse_kwargs:  dict
-    :param point_kwargs:    keyword arguments for :meth:`MapPlot.plot_points` (default: None)
+    :param point_kwargs:    Argumente für :meth:`MapPlot.plot_points` (Standard: None)
     :type point_kwargs:     dict
-    :param rbf_kwargs:      keyword arguments for scipy.interpolate.RBFInterpolator (method="rbf" only)
+    :param rbf_kwargs:      Argumente für scipy RBFInterpolator (nur "rbf")
     :type rbf_kwargs:       Any
 
-    :return:                map and surface (None if method is None)
+    :return:                Karte und Fläche (None bei method=None)
     :rtype:                 tuple of (MapPlot, jaeckpy.Maps.Surface)
     """
     if surface is None and method is not None:

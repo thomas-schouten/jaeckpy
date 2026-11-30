@@ -1,16 +1,16 @@
 """
-Maps: fit surfaces (groundwater tables, layer tops, ...) through measured points and
-draw them as isohypses on true-to-scale maps with Swiss WMS backgrounds; geocoding
-and simple map prints.
+Maps: Flächen (Grundwasserspiegel, Schichtgrenzen, ...) durch Messpunkte interpolieren und
+als Isohypsen auf massstäblichen Karten mit Schweizer WMS-Hintergründen zeichnen;
+Geocodierung und einfache Kartenausdrucke.
 
-Coordinates are Swiss LV95 (EPSG:2056) in metres; z is an elevation (m ü.M.).
+Koordinaten in LV95 (EPSG:2056), Meter; z ist eine Kote in m ü.M.
 
-Typical use::
+Beispiel::
 
     import jaeckpy as jp
 
     points = jp.Maps.load_points("messpunkte.xlsx")
-    surface = jp.Maps.fit_surface(points, method="rbf", kernel="thin_plate_spline")
+    surface = jp.Maps.fit_surface(points, method="rbf")
 
     map_plot = jp.Maps.MapPlot.from_points(points, scale=2500)
     map_plot.add_backgrounds(["cadastral", "gw_zh"])

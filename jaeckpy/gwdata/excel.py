@@ -1,5 +1,5 @@
 """
-Low-level helpers for reading Jäckli-format Excel files (hand measurements, logger exports).
+Hilfsfunktionen zum Lesen von Excel-Dateien im Jäckli-Format (Handmessungen, Logger-Exporte).
 """
 
 # Standard libraries
@@ -20,15 +20,15 @@ def safe(
         numeric: bool = True,
     ) -> Any:
     """
-    Function to return a cell value if it looks usable, else None.
+    Gibt einen Zellwert zurück, wenn er brauchbar ist, sonst None.
 
-    :param value:       cell value returned by openpyxl
+    :param value:       Zellwert (von openpyxl)
     :type value:        Any
-    :param numeric:     whether to reject non-numeric values (default: True)
+    :param numeric:     nur Zahlen akzeptieren (Standard: True)
     :type numeric:      bool
 
-    :return:            the value, or None for empty cells, Excel errors (#DIV/0!, #REF!, ...)
-                        and, if `numeric`, non-numeric values
+    :return:            Wert, oder None bei leeren Zellen, Excel-Fehlern (#DIV/0!, #REF!, ...)
+                        und, falls `numeric`, bei Text
     :rtype:             Any
     """
     if value is None:
@@ -45,17 +45,16 @@ def to_datetime(
         time_val: Any,
     ) -> Optional[datetime.datetime]:
     """
-    Function to merge an openpyxl date cell and a separate time cell into one datetime.
+    Kombiniert eine Datumszelle und eine separate Zeitzelle zu einem Zeitpunkt.
 
-    Handles the three time representations openpyxl may return:
-    ``datetime.time`` (modern xlsx), ``str`` such as "14:30:00" (legacy text cell) and None (date only).
+    Die Zeit darf ``datetime.time``, Text ("14:30:00") oder leer sein.
 
-    :param date_val:    date cell value
+    :param date_val:    Datumszelle
     :type date_val:     datetime.date, datetime.datetime
-    :param time_val:    time cell value
+    :param time_val:    Zeitzelle
     :type time_val:     datetime.time, str, None
 
-    :return:            combined datetime, or None if the date cell is not a date
+    :return:            Zeitpunkt, oder None wenn die Datumszelle kein Datum enthält
     :rtype:             datetime.datetime
     """
     if date_val is None:
@@ -84,14 +83,14 @@ def load_sheet(
         sheet: str,
     ) -> List[Tuple[Any, ...]]:
     """
-    Function to read all rows of a sheet, using the cached results of formulas.
+    Liest alle Zeilen eines Tabellenblatts (Formeln als berechnete Werte).
 
-    :param filepath:    path to the .xlsx file
+    :param filepath:    Excel-Datei (.xlsx)
     :type filepath:     str, pathlib.Path
-    :param sheet:       sheet name
+    :param sheet:       Name des Tabellenblatts
     :type sheet:        str
 
-    :return:            all rows as tuples of cell values
+    :return:            alle Zeilen als Tupel von Zellwerten
     :rtype:             list of tuple
     """
     wb = _load_workbook(filepath, data_only=True, read_only=True)
@@ -101,18 +100,18 @@ def load_sheet(
 
 def extract_code_from_filename(filename: str) -> str:
     """
-    Function to extract the leading code from a filename of the form ``<CODE>_something.xlsx``.
+    Liest die Bezeichnung am Anfang eines Dateinamens der Form ``<CODE>_irgendwas.xlsx``.
 
     >>> extract_code_from_filename("KB08-02_Siemens.xlsx")
     'KB08-02'
 
-    :param filename:    file name or path
+    :param filename:    Dateiname oder Pfad
     :type filename:     str
 
-    :return:            code before the first underscore
+    :return:            Text vor dem ersten Unterstrich
     :rtype:             str
 
-    :raises ValueError: if no code can be extracted
+    :raises ValueError: wenn keine Bezeichnung gefunden wird
     """
     match = re.match(r"([^_]+)", Path(filename).stem)
     if not match:
@@ -125,23 +124,21 @@ def base_well_name(
         known: Optional[Iterable[str]] = None,
     ) -> str:
     """
-    Function to strip time-series suffixes (``_a``, ``_b``, ``_1``, ``a``, ``b``, ...) from a
-    logger key, returning only the physical well name.
+    Entfernt Zusätze wie ``_a``, ``_b``, ``_1`` oder ``a`` aus einem Logger-Namen und gibt
+    den Namen der Messstelle zurück.
 
     >>> base_well_name("KB08-02_a")
-    'KB08-02'
-    >>> base_well_name("KB08-02a")
     'KB08-02'
     >>> base_well_name("KB08-02N", known=["KB08-02N"])
     'KB08-02N'
 
-    :param name:        logger key, e.g. "KB08-02a" or "KB08-02_a"
+    :param name:        Logger-Name, z.B. "KB08-02_a"
     :type name:         str
-    :param known:       authoritative well names (e.g. the keys of ``GroundwaterData.metadata``);
-                        if given, the longest matching prefix wins and no regex is applied (default: None)
+    :param known:       bekannte Messstellen; falls angegeben, gilt der längste passende Anfang
+                        (Standard: None)
     :type known:        iterable of str
 
-    :return:            well name
+    :return:            Name der Messstelle
     :rtype:             str
     """
     if known:

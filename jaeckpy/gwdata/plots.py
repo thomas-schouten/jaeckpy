@@ -1,5 +1,5 @@
 """
-Plots of groundwater time series (levels and pumped volumes).
+Grafiken von Grundwasser-Zeitreihen (Wasserspiegel und Pumpmengen).
 """
 
 # Standard libraries
@@ -30,31 +30,31 @@ def plot_groundwater(
         show: bool = True,
     ) -> Tuple[Figure, Axes, Optional[Axes]]:
     """
-    Function to plot groundwater levels as lines (left axis) and pumped volumes as bars
-    hanging from the top (right axis, inverted).
+    Zeichnet Grundwasserspiegel als Linien (linke Achse) und Pumpmengen als von oben
+    hängende Balken (rechte Achse).
 
-    :param start_time:      start of the x axis
+    :param start_time:      Beginn der Zeitachse
     :type start_time:       datetime.datetime, pandas.Timestamp
-    :param end_time:        end of the x axis
+    :param end_time:        Ende der Zeitachse
     :type end_time:         datetime.datetime, pandas.Timestamp
-    :param line_data:       one dict per line: {"x": series, "y": series, "label": str, "color": str (optional)}
+    :param line_data:       pro Linie ein dict: {"x", "y", "label", "color" (optional)}
     :type line_data:        list of dict
-    :param bar_data:        one dict per bar series: {"start": series, "end": series, "height": series,
-                            "label": str, "color": str (optional)} (default: (), no bars)
+    :param bar_data:        pro Balkenreihe ein dict: {"start", "end", "height", "label",
+                            "color" (optional)} (Standard: keine Balken)
     :type bar_data:         list of dict
-    :param title:           figure title (default: "")
+    :param title:           Titel (Standard: "")
     :type title:            str
-    :param ylabel_left:     label of the left axis (default: "Grundwasserspiegel (m ü.M.)")
+    :param ylabel_left:     Beschriftung links (Standard: "Grundwasserspiegel (m ü.M.)")
     :type ylabel_left:      str
-    :param ylabel_right:    label of the right axis (default: "Volumen (m³)")
+    :param ylabel_right:    Beschriftung rechts (Standard: "Volumen (m³)")
     :type ylabel_right:     str
-    :param figsize:         figure size in inches (default: (14, 7))
+    :param figsize:         Grösse in Zoll (Standard: (14, 7))
     :type figsize:          tuple of float
-    :param show:            whether to call plt.show() (default: True)
+    :param show:            plt.show() aufrufen (Standard: True)
     :type show:             bool
 
-    :return:                figure, level axes and volume axes (None without bars)
-    :rtype:                 tuple of (matplotlib.figure.Figure, matplotlib.axes.Axes, matplotlib.axes.Axes)
+    :return:                Figur, Achse Wasserspiegel, Achse Pumpmengen (None ohne Balken)
+    :rtype:                 tuple
     """
     fig, ax_levels = _plt.subplots(figsize=figsize)
     fig.suptitle(title)
@@ -108,25 +108,25 @@ def stacked_fig(
         bottom_cm: float = 1.3,
     ) -> Tuple[Figure, List[Axes]]:
     """
-    Function to create a figure with vertically stacked panels whose sizes are fixed in
-    centimetres, so panels keep the same size across figures (e.g. for a report).
+    Erstellt eine Figur mit übereinander liegenden Feldern, deren Grösse in Zentimetern
+    festgelegt ist. So sind die Felder in allen Figuren eines Berichts gleich gross.
 
-    :param width_cm:            figure width in cm
+    :param width_cm:            Breite der Figur in cm
     :type width_cm:             float
-    :param panel_heights_cm:    height of each panel in cm, top to bottom
+    :param panel_heights_cm:    Höhe jedes Felds in cm, von oben nach unten
     :type panel_heights_cm:     list of float
-    :param gap_cm:              vertical gap between panels in cm (default: 0.6)
+    :param gap_cm:              Abstand zwischen den Feldern in cm (Standard: 0.6)
     :type gap_cm:               float
-    :param left_cm:             left margin in cm (default: 1.8)
+    :param left_cm:             Rand links in cm (Standard: 1.8)
     :type left_cm:              float
-    :param right_cm:            right margin in cm (default: 0.9)
+    :param right_cm:            Rand rechts in cm (Standard: 0.9)
     :type right_cm:             float
-    :param top_cm:              top margin in cm (default: 0.4)
+    :param top_cm:              Rand oben in cm (Standard: 0.4)
     :type top_cm:               float
-    :param bottom_cm:           bottom margin in cm (default: 1.3)
+    :param bottom_cm:           Rand unten in cm (Standard: 1.3)
     :type bottom_cm:            float
 
-    :return:                    figure and list of axes, top to bottom
+    :return:                    Figur und Liste der Achsen (von oben nach unten)
     :rtype:                     tuple of (matplotlib.figure.Figure, list of matplotlib.axes.Axes)
     """
     n = len(panel_heights_cm)
@@ -157,23 +157,24 @@ def pump_volume_timeseries(
         volume_col: str = "Volumen",
     ) -> Tuple[_pandas.DatetimeIndex, Dict[str, _numpy.ndarray]]:
     """
-    Function to turn a table of pumping intervals (station, start, end, rate) into a rate
-    time series per pumping station on a common time grid, e.g. for a stacked plot.
+    Wandelt eine Tabelle von Pumpintervallen (Pumpstelle, Beginn, Ende, Menge) in eine
+    Zeitreihe der Pumpmenge pro Pumpstelle auf einem gemeinsamen Zeitraster um,
+    z.B. für eine gestapelte Darstellung.
 
-    :param pump_data:           one row per pumping interval
+    :param pump_data:           eine Zeile pro Pumpintervall
     :type pump_data:            pandas.DataFrame
-    :param points_per_interval: grid points between consecutive start/end times (default: 50)
+    :param points_per_interval: Rasterpunkte zwischen zwei Zeitpunkten (Standard: 50)
     :type points_per_interval:  int
-    :param station_col:         column with the pumping station (default: "Pumpstelle")
+    :param station_col:         Spalte mit der Pumpstelle (Standard: "Pumpstelle")
     :type station_col:          str
-    :param start_col:           column with the interval start (default: "Start")
+    :param start_col:           Spalte mit dem Beginn (Standard: "Start")
     :type start_col:            str
-    :param end_col:             column with the interval end (default: "End")
+    :param end_col:             Spalte mit dem Ende (Standard: "End")
     :type end_col:              str
-    :param volume_col:          column with the pumping rate (default: "Volumen")
+    :param volume_col:          Spalte mit der Pumpmenge (Standard: "Volumen")
     :type volume_col:           str
 
-    :return:                    time grid and {station: rate at each grid time}
+    :return:                    Zeitraster und {Pumpstelle: Pumpmenge pro Zeitpunkt}
     :rtype:                     tuple of (pandas.DatetimeIndex, dict of numpy.ndarray)
     """
     breakpoints = sorted(set(pump_data[start_col].tolist() + pump_data[end_col].tolist()))
@@ -201,20 +202,20 @@ def plot_pump_volumes(
         ylabel: str = "Pumpvolumen [l/min]",
     ) -> Axes:
     """
-    Function to plot pumping rates per station as a stacked step area.
+    Zeichnet die Pumpmengen pro Pumpstelle als gestapelte Stufenfläche.
 
-    :param ax:          axes to plot on
+    :param ax:          Achse
     :type ax:           matplotlib.axes.Axes
-    :param t_grid:      time grid (from :func:`pump_volume_timeseries`)
+    :param t_grid:      Zeitraster (aus :func:`pump_volume_timeseries`)
     :type t_grid:       pandas.DatetimeIndex
-    :param rates:       {station: rate at each grid time} (from :func:`pump_volume_timeseries`)
+    :param rates:       {Pumpstelle: Pumpmenge} (aus :func:`pump_volume_timeseries`)
     :type rates:        dict of numpy.ndarray
-    :param colors:      one colour per station (default: None, matplotlib cycle)
+    :param colors:      eine Farbe pro Pumpstelle (Standard: matplotlib-Farben)
     :type colors:       list
-    :param ylabel:      y-axis label (default: "Pumpvolumen [l/min]")
+    :param ylabel:      Beschriftung der y-Achse (Standard: "Pumpvolumen [l/min]")
     :type ylabel:       str
 
-    :return:            the axes
+    :return:            die Achse
     :rtype:             matplotlib.axes.Axes
     """
     bottom = _numpy.zeros(len(t_grid))

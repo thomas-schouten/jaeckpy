@@ -1,6 +1,5 @@
 """
-Helper for lazy imports, so that ``import jaeckpy`` works without the optional heavy
-dependencies (GDAL, QGIS, pdfplumber, ...) of subpackages you do not use.
+Verzögertes Laden der Unterpakete: ``import jaeckpy`` funktioniert auch ohne GDAL, QGIS, pdfplumber usw., solange diese Teile nicht verwendet werden.
 """
 
 # Standard libraries
@@ -14,15 +13,15 @@ def lazy_getattr(
         attributes: Dict[str, str],
     ) -> Callable[[str], Any]:
     """
-    Function to build a module-level ``__getattr__`` that imports attributes on first access.
+    Erstellt ein ``__getattr__`` für ein Modul, das Namen erst beim ersten Zugriff importiert.
 
-    :param package:     name of the package the attributes belong to (``__name__``)
+    :param package:     Name des Pakets (``__name__``)
     :type package:      str
-    :param attributes:  attribute name -> relative module path, e.g. {"Surface": ".surface"};
-                        a value ending in ":" (e.g. ".surface:") returns the module itself
+    :param attributes:  Name -> relatives Modul, z.B. {"Surface": ".surface"}; endet der Wert mit
+                        ":" (z.B. ".surface:"), wird das Modul selbst zurückgegeben
     :type attributes:   dict
 
-    :return:            function suitable as module ``__getattr__``
+    :return:            Funktion für ``__getattr__``
     :rtype:             Callable
     """
     def __getattr__(name: str) -> Any:
@@ -42,15 +41,15 @@ def lazy_dir(
         attributes: Dict[str, str],
     ) -> Callable[[], List[str]]:
     """
-    Function to build a module-level ``__dir__`` that also lists the lazy attributes, so
-    tab completion in Jupyter/IPython shows them.
+    Erstellt ein ``__dir__``, das auch die verzögert geladenen Namen auflistet (für die
+    Autovervollständigung in Jupyter).
 
-    :param module_globals:  ``globals()`` of the module
+    :param module_globals:  ``globals()`` des Moduls
     :type module_globals:   dict
-    :param attributes:      the lazy attributes (see :func:`lazy_getattr`)
+    :param attributes:      verzögert geladene Namen (siehe :func:`lazy_getattr`)
     :type attributes:       dict
 
-    :return:                function suitable as module ``__dir__``
+    :return:                Funktion für ``__dir__``
     :rtype:                 Callable
     """
     def __dir__() -> List[str]:
