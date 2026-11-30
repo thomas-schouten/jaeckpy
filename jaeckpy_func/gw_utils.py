@@ -85,14 +85,30 @@ def extract_code_from_filename(filename: str) -> str:
     return match.group(1)
 
 
-def base_well_name(name: str) -> str:
+def base_well_name(name: str, known=None) -> str:
     """
-    Strip time-series suffixes (``_a``, ``_b``, ``_1``, …) from a well name,
-    returning only the physical well identity.
+    Strip time-series suffixes (``_a``, ``_b``, ``_1``, ``a``, ``b``, …) from a
+    well name, returning only the physical well identity.
 
-    Example
-    -------
+    Parameters
+    ----------
+    name : str
+        Logger key, e.g. ``"KB08-02a"`` or ``"KB08-02_a"``.
+    known : iterable[str], optional
+        Authoritative well names (e.g. ``GroundwaterData.metadata`` keys).
+        If given, the longest matching prefix wins and no regex is applied.
+
+    Examples
+    --------
     >>> base_well_name("KB08-02_a")
     'KB08-02'
+    >>> base_well_name("KB08-02a")
+    'KB08-02'
+    >>> base_well_name("KB08-02N", known=["KB08-02N"])
+    'KB08-02N'
     """
-    return re.sub(r"_[a-zA-Z0-9]+$", "", name)
+    if known:
+        for k in sorted(known, key=len, reverse=True):
+            if name.startswith(k):
+                return k
+    return re.sub(r"(_[a-zA-Z0-9]+|[-_]?[a-z])$", "", name)

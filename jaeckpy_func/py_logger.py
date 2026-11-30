@@ -7,12 +7,16 @@ monitoring data from Jaeckli-format Excel files.
 
 from __future__ import annotations
 
+import datetime
+import re
 import string
+import warnings
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 
 from utils import (
     safe                       as _safe,
@@ -21,7 +25,6 @@ from utils import (
     extract_code_from_filename as _extract_code_from_filename,
     base_well_name             as _base_well_name,
 )
-
 
 # ---------------------------------------------------------------------------
 # GWSP sheet layout constants
@@ -189,6 +192,7 @@ class GroundwaterData:
         )
         return self
 
+
     def load_loggers(
         self,
         directory: str,
@@ -250,148 +254,145 @@ class GroundwaterData:
     # ------------------------------------------------------------------
 
     def correct_depth(
-        self,
-        ref_indices=None,
-        ref_times=None,
-        obs_wells: list[str] | None = None,
-        depth_col: str = "depth",
-        ref_suffix: str = "_kote",
-        output_col: str = "gw_table",
-    ) -> "GroundwaterData":
+            self,
+            date_times,
+            depth_col: str = "depth",
+            ref_suffix: str = "_kote",
+            output_col: str = "gw_table",
+        ) -> None:
         """
-        Apply a constant or piecewise-linear depth correction to logger data
-        using hand-measurement reference points.
+        Correct logger depths onto the hand-measurement datum.
 
-        One reference point  → constant offset applied across the whole series.
-        Multiple references  → offset is linearly interpolated over time.
+        One datetime  → constant offset across the whole series.
+        Several       → offset interpolated linearly between them, held
+                        constant before the first and after the last.
 
         Parameters
         ----------
-        ref_indices : int | list[int], optional
-            Row index/indices into :attr:`hand_measurements` to use as references.
-        ref_times : str | list[str], optional
-            Datetime strings matching rows in :attr:`hand_measurements`.
-            Mutually exclusive with *ref_indices*.
-        obs_wells : list[str], optional
-            Subset of logger keys to correct. Defaults to all loaded loggers.
-        depth_col : str
-            Column in the logger DataFrames holding raw depth values.
-        ref_suffix : str
-            Suffix appended to the base well name to find the kote column
-            in :attr:`hand_measurements` (default: ``"_kote"``).
-        output_col : str
-            Name of the new corrected column written into each logger DataFrame.
-
-        Returns
-        -------
-        self  (for method chaining)
-
-        Raises
-        ------
-        ValueError
-            If neither *ref_indices* nor *ref_times* is provided, or if
-            :attr:`hand_measurements` has not been loaded yet.
+        date_times : str | datetime | list
+            Reference date(s). Each is matched to the nearest hand measurement
+            and the nearest logger sample, so exact matches aren't needed.
+        depth_col, ref_suffix, output_col : str
+            Raw depth column, kote column suffix, and name of the column added
+            to each logger DataFrame.
         """
         if self.hand_measurements is None:
             raise ValueError(
                 "Hand measurements not loaded. Call load_hand_measurements() first."
             )
-        if ref_indices is None and ref_times is None:
-            raise ValueError("Provide ref_indices or ref_times.")
+        if not isinstance(date_times, (list, tuple, pd.DatetimeIndex, np.ndarray)):
+            date_times = [date_times]
+        date_times = sorted(pd.to_datetime(date_times, dayfirst=True))
 
-        # normalise inputs
-        if ref_indices is not None and not isinstance(ref_indices, (list, tuple, np.ndarray)):
-            ref_indices = [ref_indices]
-        if ref_times is not None and not isinstance(ref_times, (list, tuple, pd.DatetimeIndex)):
-            ref_times = [ref_times]
-
-        wells = obs_wells or list(self.loggers.keys())
-        wells_grouped: dict[str, list[str]] = {}
-        for w in wells:
-            base = _base_well_name(w)
-            wells_grouped.setdefault(base, []).append(w)
-
-        refs = self.hand_measurements.copy()
-        refs["datetime"] = pd.to_datetime(refs["datetime"])
-        refs = refs.sort_values("datetime")
-
-        if ref_indices is not None:
-            refs_sel = refs.iloc[list(ref_indices)].copy()
-        else:
-            ref_times = pd.to_datetime(ref_times, dayfirst=True, errors="coerce")
-            refs_sel = refs[refs["datetime"].isin(ref_times)].copy()
-
-        if refs_sel.empty:
-            return self
-
-        for base_well, series_list in wells_grouped.items():
-            ref_col = f"{base_well}{ref_suffix}"
-            if ref_col not in refs.columns:
-                continue
+        for key, item in self.loggers.items():
+            well_name = _base_well_name(key)
 
             offsets = []
-            for _, r in refs_sel.iterrows():
-                t_ref    = pd.to_datetime(r["datetime"])
-                true_val = r[ref_col]
+            for date_time in date_times:
+                # nearest hand measurement
+                i = (self.hand_measurements["datetime"] - date_time).abs().idxmin()
+                selected_measurement = self.hand_measurements.loc[i]
 
-                if pd.isna(true_val):
-                    offsets.append(np.nan)
-                    continue
+                # nearest logger measurement
+                j = (item["datetime"] - selected_measurement["datetime"]).abs().idxmin()
+                logger_measurement = item.loc[j, depth_col]
 
-                measured_values = []
-                for series in series_list:
-                    df = self.loggers.get(series)
-                    if df is None or df.empty:
-                        continue
-                    df = df.copy()
-                    df["datetime"] = pd.to_datetime(df["datetime"])
-                    df = df.sort_values("datetime")
-                    x = df["datetime"].astype(np.int64).values
-                    y = df[depth_col].astype(float).values
-                    if len(x):
-                        t_ref_ns = t_ref.value
+                offsets.append(
+                    selected_measurement[f"{well_name}{ref_suffix}"] - logger_measurement
+                )
 
-                        if x[0] <= t_ref_ns <= x[-1]:
-                            # Reference inside → interpolate
-                            val = np.interp(t_ref_ns, x, y)
-                        else:
-                            # Reference outside → nearest neighbour
-                            idx = np.argmin(np.abs(x - t_ref_ns))
-                            val = y[idx]
+            if len(offsets) == 1:
+                item[output_col] = item[depth_col] + offsets[0]
+            else:
+                t     = item["datetime"].astype(np.int64)
+                t_ref = pd.Series(date_times).astype(np.int64)
+                item[output_col] = item[depth_col] + np.interp(t, t_ref, offsets)
 
-                        measured_values.append(val)
 
-                offsets.append(true_val - np.mean(measured_values) if measured_values else np.nan)
+    # ------------------------------------------------------------------
+    # Inspection helpers
+    # ------------------------------------------------------------------
+    
+    def plot_logger_series(self, well: str, ax=None, col="gw_table", **kwargs):
+        """
+        Plot the logger series for a given well.
 
-            refs_local = (
-                pd.DataFrame({"datetime": refs_sel["datetime"].values, "offset": offsets})
-                .dropna()
-                .sort_values("datetime")
+        Parameters
+        ----------
+        well : str
+            Well code (e.g. ``"KB08-02"``).
+        ax : matplotlib.axes.Axes, optional
+            Axes to plot on. If None, a new figure and axes are created.
+        col : str, optional
+            Column name to plot. Default is "gw_table".
+        **kwargs
+            Additional keyword arguments passed to ``ax.plot()``.
+
+        Returns
+        -------
+        ax : matplotlib.axes.Axes
+            The axes containing the plot.
+        """
+        if ax is None:
+            fig, ax = plt.subplots(figsize=(10, 5))
+
+        if well not in self.loggers.keys():
+            raise KeyError(f"No logger data found for well '{well}'.")
+
+        well_name = _base_well_name(well)
+
+        df = self.loggers[well]
+        ax.plot(
+                df["datetime"], 
+                df[col], 
+                label = f"{well_name} ({self.metadata[well_name]['OKR']:.2f} m ü.M.)", 
+                **kwargs
             )
-            if refs_local.empty:
-                continue
 
-            for series in series_list:
-                df = self.loggers.get(series)
-                if df is None or df.empty:
-                    continue
-                df = df.copy()
-                df["datetime"] = pd.to_datetime(df["datetime"])
-                df = df.sort_values("datetime")
+        return ax
 
-                if len(refs_local) == 1:
-                    df[output_col] = df[depth_col] + float(refs_local["offset"].iloc[0])
-                else:
-                    df["offset"] = np.interp(
-                        df["datetime"].astype(np.int64),
-                        refs_local["datetime"].astype(np.int64),
-                        refs_local["offset"].values,
-                    )
-                    df[output_col] = df[depth_col] + df["offset"]
+    def plot_hand_measurements(self, well: str, ax=None, datetime=None, **kwargs):
+        """
+        Plot the hand measurements for a given well.
 
-                self.loggers[series] = df
+        Parameters
+        ----------
+        well : str
+            Well code (e.g. ``"KB08-02"``).
+        ax : matplotlib.axes.Axes, optional
+            Axes to plot on. If None, a new figure and axes are created.
+        datetime : pd.Timestamp, optional
+            If provided, only measurements closest to this time will be plotted.
+        **kwargs
+            Additional keyword arguments passed to ``ax.scatter()``.
 
-        return self
+        Returns
+        -------
+        ax : matplotlib.axes.Axes
+            The axes containing the plot.
+        """
+        if ax is None:
+            fig, ax = plt.subplots(figsize=(10, 5))
+
+        if self.hand_measurements is None:
+            raise ValueError("Hand measurements not loaded.")
+
+        if well not in self.metadata.keys():
+            raise KeyError(f"No metadata found for well '{well}'.")
+
+        df = self.hand_measurements
+        if datetime is not None:
+            i = (df["datetime"] - datetime).abs().idxmin()
+            df = df.loc[[i]]
+
+        ax.scatter(
+                df["datetime"], 
+                df[f"{well}_kote"], 
+                label = f"{well} ({self.metadata[well]['OKR']:.2f} m ü.M.)", 
+                **kwargs
+            )
+
+        return ax
 
     # ------------------------------------------------------------------
     # Inspection helpers
@@ -422,11 +423,13 @@ class GroundwaterData:
         else:
             print("\nLoggers           : none loaded")
 
+
     def well_names(self) -> list[str]:
         """Return the list of well names from the hand-measurement metadata."""
         if self.metadata is None:
             return []
         return list(self.metadata.keys())
+
 
     def get_logger(self, well: str) -> pd.DataFrame:
         """
@@ -438,6 +441,7 @@ class GroundwaterData:
             available = list(self.loggers.keys())
             raise KeyError(f"No logger found for '{well}'. Available: {available}")
         return self.loggers[well]
+
 
     def __repr__(self) -> str:
         wells     = len(self.metadata) if self.metadata else 0
